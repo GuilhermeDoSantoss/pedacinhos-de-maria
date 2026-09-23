@@ -28,9 +28,9 @@ import java.util.UUID;
  * Camada: application. Não conhece detalhes do provider por trás de
  * PaymentGateway, nem AWS/HTTP.
  *
- * NESTA FASE: não altera nada em Order (nenhum write) — só lê o pedido para
- * derivar o valor a cobrar. A integração Payment→Order (confirmar o pedido
- * quando PAID) fica para a fase de integração.
+ * Não altera nada em Order (nenhum write) — só lê o pedido para derivar o
+ * valor a cobrar. A confirmação do pedido quando o pagamento chega a PAID
+ * é responsabilidade de outra camada, fora deste use case.
  */
 @Service
 @RequiredArgsConstructor

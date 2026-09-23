@@ -61,8 +61,10 @@ class ProcessPaymentEventUseCaseTest {
     void appliesEventAndPersistsOnFirstAttemptWhenNoConcurrentWrite() {
         Payment payment = pendingPayment();
         when(paymentRepository.findByPaymentId("p1")).thenReturn(Optional.of(payment));
+        // findAndReplace devolve o objeto substituído (anulável), não Optional —
+        // ver javadoc de ProcessPaymentEventUseCase sobre a assinatura real.
         when(mongoTemplate.findAndReplace(any(Query.class), any(Payment.class)))
-                .thenReturn(Optional.of(payment));
+                .thenReturn(payment);
 
         ApplyEventResult result = useCase.execute("p1", approvedEvent("e1"));
 
@@ -79,8 +81,8 @@ class ProcessPaymentEventUseCaseTest {
                 .thenReturn(Optional.of(firstRead))
                 .thenReturn(Optional.of(secondRead));
         when(mongoTemplate.findAndReplace(any(Query.class), any(Payment.class)))
-                .thenReturn(Optional.empty())   // 1ª tentativa: perdeu a corrida
-                .thenReturn(Optional.of(secondRead)); // 2ª tentativa: sucesso
+                .thenReturn(null)          // 1ª tentativa: perdeu a corrida (nenhum documento casou a condição)
+                .thenReturn(secondRead);   // 2ª tentativa: sucesso
 
         ApplyEventResult result = useCase.execute("p1", approvedEvent("e2"));
 
@@ -94,7 +96,7 @@ class ProcessPaymentEventUseCaseTest {
         Payment payment = pendingPayment();
         when(paymentRepository.findByPaymentId("p1")).thenReturn(Optional.of(payment));
         when(mongoTemplate.findAndReplace(any(Query.class), any(Payment.class)))
-                .thenReturn(Optional.empty()); // sempre perde a corrida
+                .thenReturn(null); // sempre perde a corrida
 
         assertThatThrownBy(() -> useCase.execute("p1", approvedEvent("e3")))
                 .isInstanceOf(PaymentConcurrencyException.class);
@@ -110,7 +112,7 @@ class ProcessPaymentEventUseCaseTest {
 
         when(paymentRepository.findByPaymentId("p1")).thenReturn(Optional.of(payment));
         when(mongoTemplate.findAndReplace(any(Query.class), any(Payment.class)))
-                .thenReturn(Optional.of(payment));
+                .thenReturn(payment);
 
         ApplyEventResult result = useCase.execute("p1", event);
 

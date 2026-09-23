@@ -13,18 +13,17 @@ import org.springframework.web.bind.annotation.*;
 /**
  * Endpoints públicos (sem autenticação) — mesmo tratamento de segurança de
  * OrderController: o orderCode já funciona como capability token do
- * pedido, reaproveitado aqui em vez de criar um mecanismo de acesso novo
- * (ver diagnóstico da Fase 0 — orderAccessToken descartado).
+ * pedido, reaproveitado aqui em vez de um mecanismo de acesso novo.
  *
- * NÃO É NECESSÁRIO ALTERAR SecurityConfig: a rota
+ * Não é necessário alterar SecurityConfig: a rota
  * "/api/v1/orders/{orderCode}/payment" já cai sob o matcher existente
- * ".requestMatchers("/api/v1/orders/**").permitAll()" (ver revisão da
- * Fase 1) — adicionar uma regra nova aqui seria redundante.
+ * ".requestMatchers("/api/v1/orders/**").permitAll()" — adicionar uma
+ * regra nova aqui seria redundante.
  *
- * NESTA FASE: este endpoint é isolado — criar/consultar um pagamento aqui
- * não lê nem escreve nada no Order além do valor (totalPrice), e não afeta
- * o fluxo operacional do pedido (cozinha, status). A integração real
- * (Payment PAID → Order confirmado) é uma fase futura.
+ * Este endpoint é isolado — criar/consultar um pagamento aqui não lê nem
+ * escreve nada no Order além do valor (totalPrice), e não afeta o fluxo
+ * operacional do pedido (cozinha, status). Confirmar o pedido quando o
+ * pagamento chega a PAID é responsabilidade de outra camada.
  */
 @RestController
 @RequestMapping("/api/v1/orders/{orderCode}/payment")

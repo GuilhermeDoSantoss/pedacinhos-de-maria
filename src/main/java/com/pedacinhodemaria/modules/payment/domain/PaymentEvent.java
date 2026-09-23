@@ -9,14 +9,14 @@ import java.time.Instant;
 
 /**
  * Registro embutido de um evento recebido do gateway, guardado dentro do
- * próprio documento Payment (ver ADR na classe Payment sobre por que não
- * existe uma collection separada nesta fase).
+ * próprio documento Payment (ver javadoc de Payment sobre por que não
+ * existe uma collection separada).
  *
  * providerEventId é a chave de deduplicação: se o provider não fornecer um
- * id de evento nativo, o adapter responsável (fase futura) deriva um
- * identificador determinístico (ex.: hash de providerTransactionId + type +
- * timestamp do provider) antes de chegar aqui — este objeto sempre espera
- * já receber essa chave pronta.
+ * id de evento nativo, o adapter responsável deriva um identificador
+ * determinístico (ex.: hash de providerTransactionId + type + timestamp
+ * do provider) antes de chegar aqui — este objeto sempre espera já
+ * receber essa chave pronta.
  */
 @Getter
 @Builder

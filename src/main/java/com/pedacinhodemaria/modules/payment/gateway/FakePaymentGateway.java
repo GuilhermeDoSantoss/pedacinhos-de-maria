@@ -9,8 +9,9 @@ import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 /**
- * Implementação sandbox — sem chamada externa nenhuma. É o ÚNICO bean de
- * PaymentGateway que existe no projeto nesta fase.
+ * Implementação sandbox — sem chamada externa nenhuma. É o único bean de
+ * PaymentGateway que existe no projeto até um adapter real de provider ser
+ * introduzido.
  *
  * DECISÃO DELIBERADA sobre profile: esta classe NÃO está restrita a
  * @Profile("dev"/"test"). Ela roda em TODOS os perfis, inclusive prod.
@@ -19,18 +20,16 @@ import java.util.UUID;
  * construtor. Se este fosse o único bean e estivesse restrito a dev/test,
  * o contexto Spring falharia ao subir em produção (nenhum candidato para
  * o parâmetro do construtor) — isso derrubaria a inicialização de TODA a
- * aplicação em produção, não só do módulo Payment, violando a regra de
- * compatibilidade ("tudo que já funciona deve continuar funcionando").
+ * aplicação em produção, não só do módulo Payment.
  *
- * A mitigação correta não é restringir o profile — é deixar MUITO visível,
+ * A mitigação correta não é restringir o profile — é deixar muito visível,
  * a cada boot, que nenhum pagamento real está sendo processado enquanto
  * este for o único gateway. O log abaixo roda em WARN em todo startup.
  *
- * BLOQUEADOR EXPLÍCITO: antes de uma fase que introduza um adapter real de
- * provider PIX, esta classe deve deixar de ser o único bean de
- * PaymentGateway ativo em produção — ou por perfil, ou por uma property de
- * feature flag explícita. Não fazer isso significa que "pagamentos" em
- * produção continuariam sendo sandbox silenciosamente.
+ * Antes de um adapter real de provider PIX entrar em produção, esta classe
+ * precisa deixar de ser o único bean de PaymentGateway ativo — por perfil
+ * ou por uma property de feature flag explícita. Sem essa substituição,
+ * pagamentos em produção continuariam sendo sandbox silenciosamente.
  */
 @Component
 @Slf4j
@@ -42,7 +41,7 @@ public class FakePaymentGateway implements PaymentGateway {
     void warnAboutSandboxUsage() {
         log.warn("PAYMENT_GATEWAY_SANDBOX_ACTIVE — nenhum pagamento real está sendo processado; "
                 + "FakePaymentGateway é o único PaymentGateway ativo neste ambiente. "
-                + "Isto é esperado até a fase que introduzir o adapter real do provider PIX.");
+                + "Isto é esperado até um adapter real do provider PIX ser introduzido.");
     }
 
     @Override

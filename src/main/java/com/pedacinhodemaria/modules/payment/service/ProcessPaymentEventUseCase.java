@@ -14,46 +14,38 @@ import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
 
-import java.util.Optional;
-
 /**
  * Aplica um evento vindo do gateway/provider a um Payment existente.
  *
  * CONCORRÊNCIA — leia antes de alterar este arquivo:
- * Payment.apply(event) é puro em memória (lê o estado atual, decide,
- * muta). Um simples "buscar → aplicar → salvar" (repository.save()) é
- * vulnerável a lost update: duas chamadas concorrentes para o MESMO
- * paymentId (ex.: webhook duplicado processado por duas threads) podem
- * ambas ler o mesmo estado, aplicar em memória, e a segunda escrita
- * sobrescrever a primeira silenciosamente.
+ * Payment.apply(event) é puro em memória (lê o estado atual, decide, muta).
+ * Um simples "buscar → aplicar → salvar" (repository.save()) é vulnerável
+ * a lost update: duas chamadas concorrentes para o MESMO paymentId (ex.:
+ * webhook duplicado processado por duas threads) podem ambas ler o mesmo
+ * estado, aplicar em memória, e a segunda escrita sobrescrever a primeira
+ * silenciosamente.
  *
  * Por isso a persistência aqui usa MongoTemplate.findAndReplace com uma
  * query que inclui o status ORIGINAL (antes de aplicar o evento) como
  * condição — o Mongo só substitui o documento se ele ainda estiver
  * exatamente naquele status. Se outra escrita concorrente já mudou o
  * status entre a leitura e a escrita, o replace não encontra o documento
- * (retorna vazio) e este método RETENTA do zero (nova leitura, já
+ * (retorna null) e este método RETENTA do zero (nova leitura, já
  * refletindo a escrita concorrente) — no máximo MAX_ATTEMPTS vezes.
  *
- * Isso é a "menor solução segura de concorrência sem @Version" pedida na
- * revisão da Fase 1: não precisa de um campo de versão porque o próprio
- * status já serve como a condição de escrita otimista.
+ * O próprio status serve como condição de escrita otimista, sem precisar
+ * de um campo de versão dedicado (@Version) no documento.
  *
- * RESSALVA DE COMPATIBILIDADE (não pude executar/compilar contra o
- * pom.xml real): uso a sobrecarga de 2 argumentos, findAndReplace(query,
- * replacement) — a collection é resolvida pela anotação
- * @Document("payments") em Payment, sem precisar informá-la aqui. Não
- * tenho 100% de certeza se, na versão do Spring Data MongoDB trazida pelo
- * spring-boot-starter-parent 3.3.4, o retorno é Optional<T> ou um T
- * anulável simples — escrevi para Optional<T>. Se o build falhar
- * exatamente nesta linha por incompatibilidade de tipo, troque
- * `Optional<Payment> replaced = ...` / `replaced.isPresent()` por
- * `Payment replaced = ...` / `replaced != null` — a lógica de retry
- * permanece idêntica, é só a forma de checar "encontrou ou não".
+ * MongoOperations#findAndReplace(Query, T) devolve o objeto substituído,
+ * anulável (T, não Optional<T>) — confirmado contra a assinatura real de
+ * org.springframework.data.mongodb.core.MongoOperations na versão do
+ * Spring Data MongoDB trazida pelo spring-boot-starter-parent deste
+ * projeto. A collection ("payments") é resolvida automaticamente a partir
+ * de @Document em Payment, sem precisar informá-la explicitamente aqui.
  *
- * NESTA FASE (sem integração com Order): só garante que o Payment reflete
- * o evento corretamente. A convergência "se PAID, confirmar o Order" fica
- * para a fase de integração — este use case só devolve o ApplyEventResult.
+ * Este use case não escreve em nada do módulo Order — só garante que o
+ * Payment reflete o evento corretamente e devolve o ApplyEventResult para
+ * quem chamar decidir o próximo passo.
  */
 @Service
 @RequiredArgsConstructor
@@ -76,9 +68,9 @@ public class ProcessPaymentEventUseCase {
             Query query = Query.query(Criteria.where("paymentId").is(paymentId)
                     .and("status").is(statusBeforeApply));
 
-            Optional<Payment> replaced = mongoTemplate.findAndReplace(query, payment);
+            Payment replaced = mongoTemplate.findAndReplace(query, payment);
 
-            if (replaced.isPresent()) {
+            if (replaced != null) {
                 logResult(paymentId, event, result);
                 return result;
             }
@@ -87,12 +79,14 @@ public class ProcessPaymentEventUseCase {
                     event.getProviderEventId(), paymentId, attempt, MAX_ATTEMPTS);
         }
 
+        log.warn("Não foi possível processar o evento {} do pagamento {} após {} tentativas — corrida persistente",
+                event.getProviderEventId(), paymentId, MAX_ATTEMPTS);
         throw new PaymentConcurrencyException(paymentId);
     }
 
     private void logResult(String paymentId, PaymentEvent event, ApplyEventResult result) {
         if (result == ApplyEventResult.ANOMALY) {
-            log.warn("ANOMALIA de pagamento: {} recebeu PAID após estado terminal — reviewRequired=true", paymentId);
+            log.warn("Anomalia de pagamento: {} recebeu PAID após estado terminal — reviewRequired=true", paymentId);
         } else {
             log.info("Evento {} aplicado ao pagamento {} — resultado: {}", event.getProviderEventId(), paymentId, result);
         }

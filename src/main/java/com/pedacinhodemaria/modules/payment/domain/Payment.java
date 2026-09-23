@@ -27,18 +27,19 @@ import java.util.List;
  * "como o cliente está pagando" que o Order já usa para pagamento
  * presencial).
  *
- * DECISÃO: eventos ficam embutidos aqui (events), não em uma
- * collection separada — poucos eventos por tentativa (tipicamente 2 a 4
- * para PIX), atomicidade de status+evento no mesmo documento, muito abaixo
- * do limite de 16MB do Mongo.
+ * Eventos ficam embutidos aqui (events), não em uma collection separada —
+ * poucos eventos por tentativa (tipicamente 2 a 4 para PIX), atomicidade
+ * de status+evento no mesmo documento, muito abaixo do limite de 16MB do
+ * Mongo.
  *
- * DECISÃO: sem campo `active` booleano — atividade é 100%
- * derivada de `status` (ver PaymentStatus.isActive()).
+ * Sem campo `active` booleano — atividade é 100% derivada de `status` (ver
+ * PaymentStatus.isActive()), evitando uma segunda fonte de verdade a
+ * manter sincronizada.
  *
- * DECISÃO: qrCode/copyPaste SÃO persistidos aqui,
- * apesar de serem dados "de resposta do gateway" — sem isso, um cliente que
- * recarrega a página perderia o QR Code sem nenhuma forma de recuperá-lo
- * via GetPaymentUseCase. São strings curtas, sem dado sensível.
+ * qrCode/copyPaste são persistidos aqui, apesar de serem dados "de
+ * resposta do gateway" — sem isso, um cliente que recarrega a página
+ * perderia o QR Code sem nenhuma forma de recuperá-lo via
+ * GetPaymentUseCase. São strings curtas, sem dado sensível.
  */
 @Document(collection = "payments")
 @Getter
@@ -74,7 +75,7 @@ public class Payment {
 
     private PaymentStatus status;
 
-    /** Nome do provider (ex.: "SANDBOX") — string simples nesta fase, só um provider por vez. */
+    /** Nome do provider (ex.: "SANDBOX") — string simples, só um provider ativo por vez. */
     private String provider;
 
     @Field("provider_transaction_id")

@@ -25,13 +25,9 @@ import java.util.List;
  * Owner deve poder ajustar (30/60/90 dias) — ver `updateRetentionDays`.
  * MongoDB permite alterar o `expireAfterSeconds` de um índice TTL já
  * existente via o comando `collMod`, sem recriar o índice nem dar downtime.
- * Esse método fica pronto para ser chamado pelo endpoint de admin quando a
- * Fase de Admin Panel for implementada — não expomos endpoint nenhum agora
- * porque ainda não existe tela de admin que o justifique.
- *
- * ALTERADO (Fase 1 — Payment Module): adicionado
- * ensurePaymentActiveUniqueIndex(), seguindo exatamente o padrão dos
- * demais métodos desta classe — nenhum outro comportamento foi tocado.
+ * Esse método fica pronto para ser chamado por um futuro endpoint de admin
+ * — não expomos endpoint nenhum agora porque ainda não existe tela de
+ * admin que o justifique.
  */
 @Component
 @RequiredArgsConstructor
@@ -55,11 +51,7 @@ public class MongoIndexInitializer implements ApplicationRunner {
 
     /**
      * INSTRUMENTAÇÃO TEMPORÁRIA (investigação de cold start): mede a
-     * duração total das operações abaixo. A ordem e o conjunto das
-     * operações pré-existentes não mudaram — só foi adicionada uma nova
-     * chamada ao final. Se a Fase 1 aumentar perceptivelmente esta duração,
-     * isso deve ser registrado explicitamente na entrega da fase, não
-     * descoberto depois.
+     * duração total das operações abaixo.
      */
     @Override
     public void run(ApplicationArguments args) {
@@ -153,8 +145,6 @@ public class MongoIndexInitializer implements ApplicationRunner {
     }
 
     /**
-     * NOVO (Fase 1 — Payment Module).
-     *
      * Índice único PARCIAL: garante no máximo um Payment com status ativo
      * (CREATED ou PENDING) por order_code. Documentos com status terminal
      * (PAID, FAILED, EXPIRED, CANCELLED, REFUNDED) ficam fora do escopo do
@@ -164,12 +154,6 @@ public class MongoIndexInitializer implements ApplicationRunner {
      * Sem campo `active` redundante — o filtro do índice referencia
      * diretamente os valores de PaymentStatus.activeStates(), evitando uma
      * segunda fonte de verdade para sincronizar com o status real.
-     *
-     * A API PartialIndexFilter/Index.partial(...) usada aqui é suportada
-     * pela versão do Spring Data MongoDB trazida pelo
-     * spring-boot-starter-parent 3.3.4 (confirmado no pom.xml do projeto) —
-     * compatibilidade verificada estaticamente, não executada neste
-     * ambiente (ver ressalva na entrega da Fase 1).
      */
     private void ensurePaymentActiveUniqueIndex() {
         mongoTemplate.indexOps(PAYMENTS_COLLECTION).ensureIndex(
