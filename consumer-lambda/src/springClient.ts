@@ -56,10 +56,20 @@ export async function sendPaymentEvent(
       return { kind: "PERMANENT_FAILURE", status: response.status };
     }
 
-    // 401: nunca deveria acontecer em operação normal — ver ADR-0004. Não é
-    // tratado como permanente (poderia ser um clock skew pontual), mas quem
-    // chama (handler.ts) deve emitir um alerta de segurança de alta
-    // severidade, não só logar como qualquer outra falha transitória.
+    // 401: a única causa realmente transitória possível é a latência de
+    // rede atrasar a chegada do request para além da janela de 60s no
+    // momento em que o Spring verifica — não "clock skew" propriamente
+    // dito, já que cada tentativa gera timestamp e assinatura novos (ver
+    // hmacSigner.ts), o que já elimina desalinhamento sistemático entre
+    // relógios como causa recorrente. Um secret divergente entre Consumer
+    // e Spring é determinístico (todo retry falha igual) e não é
+    // "corrigido" por retry — mas classificar como permanente e não
+    // relançar removeria a mensagem da fila sem nunca passar pela DLQ
+    // (mesmo problema que existia para JSON/contrato inválido antes da
+    // correção em handler.ts/eventValidator.ts). Mantido retryable: o
+    // pior caso é esgotar as 5 tentativas e cair na DLQ do mesmo jeito,
+    // com o alerta de segurança abaixo já disparado desde a 1ª tentativa —
+    // a detecção não fica esperando a DLQ para acontecer.
     if (response.status === 401) {
       return { kind: "RETRYABLE_FAILURE", status: 401, reason: "hmac_rejected" };
     }

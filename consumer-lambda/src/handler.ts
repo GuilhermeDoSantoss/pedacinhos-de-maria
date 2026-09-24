@@ -1,6 +1,6 @@
 import type { SQSEvent, SQSHandler } from "aws-lambda";
 import { sendPaymentEvent } from "./springClient";
-import { NormalizedPaymentEvent } from "./types";
+import { validateNormalizedPaymentEvent, InvalidEventContractError } from "./eventValidator";
 
 /**
  * Batch size da fila é 1 (ver ADR-0006) — este loop sempre processa
@@ -12,6 +12,18 @@ import { NormalizedPaymentEvent } from "./types";
  * nenhuma chamada manual de delete/nack necessária (SQS event source
  * mapping padrão, sem partial batch response — desnecessário com batch
  * size 1).
+ *
+ * JSON malformado e contrato inválido (ver eventValidator.ts) TAMBÉM
+ * relançam, mesmo sabendo que o retry vai falhar de forma idêntica em
+ * toda tentativa: a alternativa (continue/engolir) removeria a mensagem
+ * da fila sem nenhum rastro durável — diferente de 400/404, que já ficam
+ * registrados nos logs do Spring antes de serem descartados aqui. Deixar
+ * essas mensagens seguirem o mesmo caminho de retry limitado (maxReceiveCount)
+ * até a DLQ é o que garante que um bug de normalização na Webhook Lambda,
+ * ou uma mensagem corrompida, fique visível para investigação em vez de
+ * desaparecer silenciosamente. O custo é só um atraso de alguns minutos
+ * até a DLQ — aceitável no volume deste projeto, e mais simples do que
+ * construir um caminho separado para pular direto para a DLQ.
  */
 export const handler: SQSHandler = async (event: SQSEvent) => {
   const springBaseUrl = process.env.SPRING_BASE_URL;
@@ -22,16 +34,21 @@ export const handler: SQSHandler = async (event: SQSEvent) => {
   }
 
   for (const record of event.Records) {
-    let parsed: NormalizedPaymentEvent;
+    let rawParsed: unknown;
     try {
-      parsed = JSON.parse(record.body) as NormalizedPaymentEvent;
+      rawParsed = JSON.parse(record.body);
     } catch {
-      // Não deveria acontecer — a Webhook Lambda só publica payloads já
-      // validados. Se acontecer mesmo assim, nenhum retry corrige um JSON
-      // malformado: loga e segue sem relançar, para não gerar retries
-      // inúteis até a DLQ.
-      console.error(`CONSUMER_EVENT_MALFORMED_BODY messageId=${record.messageId}`);
-      continue;
+      console.error(`CONSUMER_EVENT_MALFORMED_JSON messageId=${record.messageId}`);
+      throw new Error(`JSON sintaticamente inválido na mensagem ${record.messageId} — encaminhando para DLQ após esgotar tentativas`);
+    }
+
+    let parsed;
+    try {
+      parsed = validateNormalizedPaymentEvent(rawParsed);
+    } catch (err) {
+      const reason = err instanceof InvalidEventContractError ? err.message : "erro desconhecido de validação";
+      console.error(`CONSUMER_EVENT_INVALID_CONTRACT messageId=${record.messageId} reason=${reason}`);
+      throw new Error(`Contrato inválido na mensagem ${record.messageId} — encaminhando para DLQ após esgotar tentativas`);
     }
 
     const { paymentId, ...body } = parsed;
@@ -49,13 +66,19 @@ export const handler: SQSHandler = async (event: SQSEvent) => {
       console.error(
         `CONSUMER_EVENT_PERMANENT_FAILURE paymentId=${paymentId} providerEventId=${parsed.providerEventId} status=${outcome.status}`
       );
-      continue; // não relança — reentrega não resolveria um 400/404 (ver matriz de retry aprovada)
+      continue; // não relança — reentrega não resolveria um 400/404 (ver matriz de retry aprovada); já registrado nos logs do Spring
     }
 
     if (outcome.reason === "hmac_rejected") {
-      // Nunca deveria acontecer em operação normal — ver ADR-0004. Log
-      // dedicado e de alta severidade para permitir alarme, sem esconder
-      // isso dentro do log genérico de falha transitória abaixo.
+      // Retryable por decisão do contrato aprovado (ver springClient.ts):
+      // a única causa realmente transitória de 401 é a latência de rede
+      // atrasar a chegada do request para além da janela de 60s — como
+      // cada tentativa gera timestamp e assinatura novos, um retry
+      // genuinamente pode corrigir esse caso específico. Um secret
+      // divergente entre Consumer e Spring é determinístico (todo retry
+      // falha igual) e termina na DLQ do mesmo jeito após maxReceiveCount
+      // — mas o alerta abaixo já dispara em CADA tentativa, então a
+      // detecção não fica atrasada esperando a DLQ.
       console.error(`CONSUMER_SECURITY_ALERT reason=hmac_rejected paymentId=${paymentId}`);
     }
 

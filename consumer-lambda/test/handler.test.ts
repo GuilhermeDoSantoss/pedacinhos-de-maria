@@ -109,7 +109,7 @@ describe("consumer handler", () => {
     expect(sendPaymentEvent).not.toHaveBeenCalled();
   });
 
-  it("não lança e não chama sendPaymentEvent quando o corpo da mensagem é JSON malformado", async () => {
+  it("lança e não chama sendPaymentEvent quando o corpo da mensagem é JSON sintaticamente inválido — segue para DLQ após esgotar tentativas", async () => {
     const malformedEvent: SQSEvent = {
       Records: [
         {
@@ -120,11 +120,50 @@ describe("consumer handler", () => {
     };
     const errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
 
-    await expect(handler(malformedEvent, {} as never, {} as never)).resolves.not.toThrow();
+    await expect(handler(malformedEvent, {} as never, {} as never)).rejects.toThrow();
 
     expect(sendPaymentEvent).not.toHaveBeenCalled();
-    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("CONSUMER_EVENT_MALFORMED_BODY"));
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("CONSUMER_EVENT_MALFORMED_JSON"));
     errorSpy.mockRestore();
+  });
+
+  it("lança e não chama sendPaymentEvent quando o JSON é válido mas o contrato é inválido (ex.: sem paymentId) — segue para DLQ", async () => {
+    const invalidContractEvent = buildSqsEvent({ schemaVersion: 1 });
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+
+    await expect(handler(invalidContractEvent, {} as never, {} as never)).rejects.toThrow();
+
+    expect(sendPaymentEvent).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("CONSUMER_EVENT_INVALID_CONTRACT"));
+    errorSpy.mockRestore();
+  });
+
+  it("lança e não chama sendPaymentEvent quando paymentId está vazio", async () => {
+    const invalidEvent = buildSqsEvent({ ...baseEventBody, paymentId: "" });
+
+    await expect(handler(invalidEvent, {} as never, {} as never)).rejects.toThrow();
+    expect(sendPaymentEvent).not.toHaveBeenCalled();
+  });
+
+  it("lança e não chama sendPaymentEvent quando eventType é inválido", async () => {
+    const invalidEvent = buildSqsEvent({ ...baseEventBody, eventType: "ALGO_INVENTADO" });
+
+    await expect(handler(invalidEvent, {} as never, {} as never)).rejects.toThrow();
+    expect(sendPaymentEvent).not.toHaveBeenCalled();
+  });
+
+  it("lança e não chama sendPaymentEvent quando schemaVersion é diferente de 1", async () => {
+    const invalidEvent = buildSqsEvent({ ...baseEventBody, schemaVersion: 999 });
+
+    await expect(handler(invalidEvent, {} as never, {} as never)).rejects.toThrow();
+    expect(sendPaymentEvent).not.toHaveBeenCalled();
+  });
+
+  it("lança e não chama sendPaymentEvent quando occurredAt não é uma data válida", async () => {
+    const invalidEvent = buildSqsEvent({ ...baseEventBody, occurredAt: "não é uma data" });
+
+    await expect(handler(invalidEvent, {} as never, {} as never)).rejects.toThrow();
+    expect(sendPaymentEvent).not.toHaveBeenCalled();
   });
 
   it("não inclui paymentId no corpo enviado ao Spring — só na URL", async () => {
