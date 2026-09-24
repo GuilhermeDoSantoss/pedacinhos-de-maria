@@ -58,6 +58,15 @@ app:
     password: ${OWNER_PASSWORD:}
     name: ${OWNER_NAME:Proprietária}
 
+  # Secret do HMAC entre a Consumer Lambda e este backend (endpoint
+  # POST /internal/payments/{paymentId}/events — ver HmacSignatureVerifier).
+  # Sem default de propósito, mesmo padrão de jwt.secret/MONGODB_URI:
+  # obrigatório em qualquer ambiente. INDEPENDENTE do secret usado pela
+  # Webhook Lambda para validar o provider — nunca o mesmo valor (ver
+  # ADR-0004 em docs/adr).
+  internal:
+    payment-events-hmac-secret: ${PAYMENT_EVENTS_HMAC_SECRET}
+
 # Sem default para o secret — mesmo padrão de MONGODB_URI:
 # obrigatório em qualquer ambiente, nunca hardcoded.
 jwt:
