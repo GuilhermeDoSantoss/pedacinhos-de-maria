@@ -36,6 +36,13 @@ import java.util.List;
  *  4. CSRF desabilitado — API stateless, sem sessão de cookie.
  *  5. Headers de segurança básicos continuam ativos.
  *  6. Toda rota que ainda não existe fica bloqueada por padrão (denyAll).
+ *  7. /internal/payments/** é permitAll() aqui DE PROPÓSITO: a autenticação
+ *     real dessa rota não é JWT/role, é a assinatura HMAC validada por
+ *     HmacAuthenticationFilter, que roda antes desta cadeia de filtros e já
+ *     rejeita com 401 qualquer requisição não assinada corretamente (ver
+ *     HmacFilterConfig). Pedir para o Spring Security autenticar de novo
+ *     aqui seria redundante — não há usuário/sessão nessa chamada
+ *     máquina-a-máquina.
  */
 @Configuration
 public class SecurityConfig {
@@ -93,6 +100,9 @@ public class SecurityConfig {
                         // MongoHealthIndicator). Só GET, só esse path exato — mesma
                         // categoria de exposição pública que /actuator/health acima.
                         .requestMatchers(HttpMethod.GET, "/internal/keep-alive").permitAll()
+                        // Autenticação real é a assinatura HMAC (HmacAuthenticationFilter,
+                        // ver javadoc da classe) — não JWT/role. Ver ponto 7 do javadoc acima.
+                        .requestMatchers(HttpMethod.POST, "/internal/payments/**").permitAll()
                         .requestMatchers("/swagger-ui/**", "/v3/api-docs/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/uploads/**").permitAll()
                         .anyRequest().denyAll()
