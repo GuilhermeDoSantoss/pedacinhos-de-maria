@@ -43,6 +43,7 @@ public class MongoIndexInitializer implements ApplicationRunner {
 
     // Confirmado em Payment.java: @Document(collection = "payments").
     private static final String PAYMENTS_COLLECTION = "payments";
+    private static final String PAYMENT_ID_FIELD = "payment_id";
 
     private final MongoTemplate mongoTemplate;
 
@@ -64,6 +65,7 @@ public class MongoIndexInitializer implements ApplicationRunner {
         ensureExtraDisplayOrderIndex();
         ensureUserEmailUniqueIndex();
         ensurePaymentActiveUniqueIndex();
+        ensurePaymentIdUniqueIndex();
 
         long durationMs = (System.nanoTime() - start) / 1_000_000;
         log.info("STARTUP_MONGO_INDEXES duration={}ms", durationMs);
@@ -163,5 +165,25 @@ public class MongoIndexInitializer implements ApplicationRunner {
                         .unique()
                         .partial(PartialIndexFilter.of(
                                 Criteria.where("status").in(List.of("CREATED", "PENDING")))));
+    }
+
+    /**
+     * Índice único TOTAL (não parcial) sobre payment_id — diferente do
+     * índice acima, que é parcial e sobre order_code. paymentId é um UUID
+     * gerado uma vez por tentativa (CreatePaymentUseCase); a unicidade já é
+     * garantida na prática pela aleatoriedade do UUID, então este índice é
+     * defesa em profundidade (mesmo raciocínio de order_code_unique e
+     * email_unique acima), não uma regra de negócio nova.
+     *
+     * Justificativa de performance para introduzir isso agora: até a Fase 1,
+     * PaymentRepository.findByPaymentId() era exercitado quase só em teste —
+     * a partir da Fase 2, é o caminho de consulta usado por TODO evento de
+     * pagamento recebido via /internal/payments/{paymentId}/events, passando
+     * a ser uma consulta de alta frequência. Sem este índice, cada chamada
+     * faria collection scan.
+     */
+    private void ensurePaymentIdUniqueIndex() {
+        mongoTemplate.indexOps(PAYMENTS_COLLECTION).ensureIndex(
+                new Index().named("payment_id_unique").on(PAYMENT_ID_FIELD, org.springframework.data.domain.Sort.Direction.ASC).unique());
     }
 }
