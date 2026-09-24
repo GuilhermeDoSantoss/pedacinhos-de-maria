@@ -5,11 +5,13 @@ export type PaymentEventType =
   | "PAYMENT_CANCELLED";
 
 /**
- * Contrato interno normalizado, publicado na SQS e consumido pela Consumer
- * Lambda. PROVIDER_ACCEPTED não faz parte deste contrato — decisão
- * aprovada (Opção A do caso CREATED): a criação de pagamento é síncrona,
- * então esse evento nunca é esperado vindo de um webhook real (ver
- * docs/adr/0001... no repositório do backend).
+ * Mesmo formato produzido pela Webhook Lambda (webhook-lambda/src/types.ts)
+ * — duplicado aqui de propósito. As duas Lambdas são unidades de deploy
+ * independentes nesta fase, sem infraestrutura de pacote compartilhado
+ * ainda; duplicar esta INTERFACE (não regra de negócio) é uma escolha
+ * consciente para não introduzir uma dependência de monorepo/pacote
+ * privado só para dois arquivos de tipos. Se o número de Lambdas crescer,
+ * vale revisitar.
  */
 export interface NormalizedPaymentEvent {
   schemaVersion: 1;
@@ -17,7 +19,7 @@ export interface NormalizedPaymentEvent {
   paymentId: string;
   orderCode?: string;
   eventType: PaymentEventType;
-  occurredAt: string; // ISO-8601 UTC
+  occurredAt: string;
   provider: string;
   payload?: Record<string, unknown>;
 }

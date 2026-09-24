@@ -1,0 +1,26 @@
+{
+  "name": "pedacinho-consumer-lambda",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Consome eventos de pagamento normalizados da fila SQS e os entrega, autenticados por HMAC, ao endpoint interno do backend Spring.",
+  "main": "dist/handler.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "jest",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.145",
+    "@types/jest": "^29.5.12",
+    "@types/node": "^20.14.10",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.2.4",
+    "typescript": "^5.5.4"
+  },
+  "jest": {
+    "preset": "ts-jest",
+    "testEnvironment": "node",
+    "roots": ["<rootDir>/test"]
+  }
+}
