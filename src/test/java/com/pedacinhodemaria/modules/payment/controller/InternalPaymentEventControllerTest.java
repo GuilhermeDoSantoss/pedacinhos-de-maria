@@ -23,6 +23,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -92,6 +93,48 @@ class InternalPaymentEventControllerTest {
                         .contentType("application/json")
                         .content(invalidJson))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void retorna400QuandoEventTypeNaoCorrespondeANenhumaConstanteDoEnum() throws Exception {
+        // Regressão do gap encontrado na auditoria: antes da correção em
+        // GlobalExceptionHandler, isso caía no handler genérico e virava 500.
+        String invalidJson = """
+                {
+                  "providerEventId": "mp-evt-1",
+                  "eventType": "LIXO_QUE_NAO_EXISTE",
+                  "occurredAt": "2026-09-23T14:32:10Z",
+                  "provider": "SANDBOX"
+                }
+                """;
+
+        mockMvc.perform(post("/internal/payments/{paymentId}/events", PAYMENT_ID)
+                        .contentType("application/json")
+                        .content(invalidJson))
+                .andExpect(status().isBadRequest());
+
+        verify(processPaymentEventUseCase, never()).execute(anyString(), any(PaymentEvent.class));
+    }
+
+    @Test
+    void retorna400QuandoOccurredAtNaoEUmaDataValida() throws Exception {
+        // Mesmo gap — occurredAt com formato que o Jackson não consegue
+        // desserializar para Instant também caía em 500 antes da correção.
+        String invalidJson = """
+                {
+                  "providerEventId": "mp-evt-1",
+                  "eventType": "PAYMENT_APPROVED",
+                  "occurredAt": "isso nao e uma data",
+                  "provider": "SANDBOX"
+                }
+                """;
+
+        mockMvc.perform(post("/internal/payments/{paymentId}/events", PAYMENT_ID)
+                        .contentType("application/json")
+                        .content(invalidJson))
+                .andExpect(status().isBadRequest());
+
+        verify(processPaymentEventUseCase, never()).execute(anyString(), any(PaymentEvent.class));
     }
 
     @Test

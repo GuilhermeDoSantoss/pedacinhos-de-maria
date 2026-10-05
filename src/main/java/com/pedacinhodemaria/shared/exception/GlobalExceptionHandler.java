@@ -5,6 +5,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -48,6 +49,38 @@ public class GlobalExceptionHandler {
                 .map(fe -> Map.of("field", fe.getField(), "message", String.valueOf(fe.getDefaultMessage())))
                 .toList();
         ApiError error = ApiError.ofValidation(HttpStatus.BAD_REQUEST.value(), request.getRequestURI(), fieldErrors);
+        return ResponseEntity.badRequest().body(error);
+    }
+
+    /**
+     * NOVO. Corpo sintaticamente válido como JSON, mas com um valor que o
+     * Jackson não consegue desserializar para o tipo esperado do DTO —
+     * exemplos reais: um "eventType" que não corresponde a nenhuma
+     * constante do enum PaymentEventType, ou um "occurredAt" em formato que
+     * não é um Instant válido.
+     *
+     * Sem este handler, esse cenário caía no handleUnexpected() genérico
+     * abaixo e virava 500 — o que é objetivamente incorreto aqui: é sempre
+     * um erro do formato da requisição (culpa de quem enviou o payload),
+     * nunca um problema do nosso lado. A diferença importa na prática para
+     * o endpoint de eventos de pagamento (InternalPaymentEventController):
+     * a Consumer Lambda trata 5xx como transitório e reentrega via SQS —
+     * um 500 aqui geraria retries que nunca teriam sucesso (o payload
+     * malformado continua malformado em toda tentativa), até esgotar em
+     * DLQ sem necessidade. Com 400, a Consumer Lambda já classifica como
+     * falha permanente e não reentrega.
+     *
+     * Não logamos o corpo da requisição (pode conter dado de negócio) — só
+     * a causa mais específica do Jackson, que descreve o problema de
+     * formato sem reproduzir o payload inteiro.
+     */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiError> handleMalformedRequestBody(HttpMessageNotReadableException ex,
+                                                                HttpServletRequest request) {
+        log.warn("Corpo da requisição malformado em {}: {}", request.getRequestURI(),
+                ex.getMostSpecificCause().getMessage());
+        ApiError error = ApiError.of(HttpStatus.BAD_REQUEST.value(), HttpStatus.BAD_REQUEST.getReasonPhrase(),
+                "Corpo da requisição inválido", request.getRequestURI());
         return ResponseEntity.badRequest().body(error);
     }
 
