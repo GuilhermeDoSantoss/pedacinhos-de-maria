@@ -67,6 +67,24 @@ app:
   internal:
     payment-events-hmac-secret: ${PAYMENT_EVENTS_HMAC_SECRET}
 
+  # Seleciona qual PaymentGateway fica ativo — "fake" (default) ou
+  # "mercadopago". Default "fake" preserva o comportamento de antes desta
+  # propriedade existir, sem exigir nenhuma configuração nova em nenhum
+  # ambiente já funcionando (ver FakePaymentGateway/MercadoPagoPaymentGateway).
+  payment:
+    provider: ${PAYMENT_PROVIDER:fake}
+
+  # Configuração do adapter real — só é efetivamente lida se
+  # app.payment.provider=mercadopago (ver @ConditionalOnProperty em
+  # MercadoPagoPaymentGateway). access-token sem default de propósito: se o
+  # provider for ativado sem token configurado, o bean ainda sobe (não
+  # quebra o startup), mas loga WARN alto a cada boot e toda chamada real
+  # falharia com 401 até o token ser configurado — mesmo espírito do aviso
+  # de FakePaymentGateway, nunca um 500 silencioso no startup.
+  mercadopago:
+    base-url: ${MERCADOPAGO_BASE_URL:https://api.mercadopago.com}
+    access-token: ${MERCADOPAGO_ACCESS_TOKEN:}
+
 # Sem default para o secret — mesmo padrão de MONGODB_URI:
 # obrigatório em qualquer ambiente, nunca hardcoded.
 jwt:
