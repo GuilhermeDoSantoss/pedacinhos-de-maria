@@ -2,6 +2,7 @@ package com.pedacinhodemaria.modules.payment.gateway;
 
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -9,29 +10,27 @@ import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 /**
- * Implementação sandbox — sem chamada externa nenhuma. É o único bean de
- * PaymentGateway que existe no projeto até um adapter real de provider ser
- * introduzido.
+ * Implementação sandbox — sem chamada externa nenhuma.
  *
- * DECISÃO DELIBERADA sobre profile: esta classe NÃO está restrita a
- * @Profile("dev"/"test"). Ela roda em TODOS os perfis, inclusive prod.
+ * ATIVA POR PADRÃO: matchIfMissing = true garante que, enquanto
+ * app.payment.provider não for setada, este continua sendo o único
+ * PaymentGateway do sistema — exatamente o comportamento de antes desta
+ * propriedade existir (Fase 1/2), sem exigir nenhuma configuração nova.
+ * Setar app.payment.provider=mercadopago desativa este bean e ativa
+ * MercadoPagoPaymentGateway no lugar — nunca os dois ao mesmo tempo (ver
+ * PaymentGatewaySelectionTest). Se a propriedade tiver qualquer outro
+ * valor, nenhum PaymentGateway é criado e o contexto Spring falha ao
+ * subir — comportamento intencional (fail-fast), preferível a cair
+ * silenciosamente em um provider não pretendido.
  *
- * Motivo: CreatePaymentUseCase depende de PaymentGateway por injeção de
- * construtor. Se este fosse o único bean e estivesse restrito a dev/test,
- * o contexto Spring falharia ao subir em produção (nenhum candidato para
- * o parâmetro do construtor) — isso derrubaria a inicialização de TODA a
- * aplicação em produção, não só do módulo Payment.
- *
- * A mitigação correta não é restringir o profile — é deixar muito visível,
- * a cada boot, que nenhum pagamento real está sendo processado enquanto
- * este for o único gateway. O log abaixo roda em WARN em todo startup.
- *
- * Antes de um adapter real de provider PIX entrar em produção, esta classe
- * precisa deixar de ser o único bean de PaymentGateway ativo — por perfil
- * ou por uma property de feature flag explícita. Sem essa substituição,
- * pagamentos em produção continuariam sendo sandbox silenciosamente.
+ * Motivo original de não restringir por @Profile("dev"/"test") continua
+ * válido: CreatePaymentUseCase depende de PaymentGateway por injeção de
+ * construtor — sem nenhum candidato ativo, o contexto Spring falharia ao
+ * subir em qualquer ambiente. A mitigação continua sendo o log abaixo,
+ * em WARN a cada boot em que este gateway estiver ativo.
  */
 @Component
+@ConditionalOnProperty(name = "app.payment.provider", havingValue = "fake", matchIfMissing = true)
 @Slf4j
 public class FakePaymentGateway implements PaymentGateway {
 
@@ -40,8 +39,9 @@ public class FakePaymentGateway implements PaymentGateway {
     @PostConstruct
     void warnAboutSandboxUsage() {
         log.warn("PAYMENT_GATEWAY_SANDBOX_ACTIVE — nenhum pagamento real está sendo processado; "
-                + "FakePaymentGateway é o único PaymentGateway ativo neste ambiente. "
-                + "Isto é esperado até um adapter real do provider PIX ser introduzido.");
+                + "FakePaymentGateway é o PaymentGateway ativo neste ambiente (app.payment.provider "
+                + "ausente ou igual a 'fake'). Isto é esperado até app.payment.provider=mercadopago "
+                + "ser configurado com um Access Token real.");
     }
 
     @Override
