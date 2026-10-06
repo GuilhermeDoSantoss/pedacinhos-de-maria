@@ -1,3 +1,4 @@
+// CAMINHO: src/main/java/com/pedacinhodemaria/modules/payment/service/CreatePaymentUseCase.java
 package com.pedacinhodemaria.modules.payment.service;
 
 import com.pedacinhodemaria.modules.order.domain.Order;
@@ -37,8 +38,6 @@ import java.util.UUID;
 @Slf4j
 public class CreatePaymentUseCase {
 
-    private static final String SANDBOX_PROVIDER = "SANDBOX";
-
     private final OrderRepository orderRepository;
     private final PaymentRepository paymentRepository;
     private final PaymentGateway paymentGateway;
@@ -65,7 +64,7 @@ public class CreatePaymentUseCase {
                 .paymentMethod(PaymentMethod.PIX)
                 .amount(order.getTotalPrice())
                 .status(PaymentStatus.PENDING)
-                .provider(SANDBOX_PROVIDER)
+                .provider(paymentGateway.providerName())
                 .providerTransactionId(gatewayResponse.providerTransactionId())
                 .qrCode(gatewayResponse.qrCode())
                 .copyPaste(gatewayResponse.copyPaste())

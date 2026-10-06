@@ -1,3 +1,4 @@
+// CAMINHO: src/main/java/com/pedacinhodemaria/modules/payment/gateway/MercadoPagoPaymentGateway.java
 package com.pedacinhodemaria.modules.payment.gateway;
 
 import com.pedacinhodemaria.modules.payment.gateway.mercadopago.MercadoPagoOrderRequest;
@@ -21,18 +22,22 @@ import java.time.Instant;
  *
  * ATIVADO SOMENTE quando app.payment.provider=mercadopago (ver
  * @ConditionalOnProperty abaixo e FakePaymentGateway, que é o padrão
- * enquanto essa propriedade não for setada). O RestClient injetado vem de
- * MercadoPagoRestClientConfig (já com baseUrl e timeout configurados) —
- * este adapter não constrói o cliente HTTP, só o usa; isso mantém a
- * construção do cliente (produção, com timeout) separada da construção
- * usada nos testes (RestClient ligado a MockRestServiceServer), sem risco
- * de uma substituir a outra.
+ * enquanto essa propriedade não for setada). Enquanto o bean não é criado,
+ * nenhum @Value deste construtor é sequer avaliado — é isso que garante
+ * que o projeto sobe normalmente sem Access Token nenhum configurado.
  *
  * NENHUMA chamada real foi feita nem testada contra a API do Mercado Pago
- * até o momento desta implementação (Fase 3.2 é preparação, não
- * integração). O mapeamento de request/response é construído a partir da
- * documentação oficial pesquisada na Fase 3.1 — os pontos de menor
- * confiança estão marcados explicitamente em MercadoPagoOrderResponse.
+ * até agora — o mapeamento de request/response é construído a partir da
+ * documentação oficial pesquisada no discovery, nunca de uma resposta real
+ * capturada em sandbox. Os pontos de menor confiança estão marcados
+ * explicitamente em MercadoPagoOrderResponse. CreatePaymentUseCase já
+ * consome este gateway em produção quando app.payment.provider=mercadopago
+ * está ativo — "ainda não chamado de verdade" descreve a falta de
+ * credencial/validação em sandbox, não falta de integração no código.
+ *
+ * RestClient (não WebClient/Feign/OkHttp) porque já está disponível via
+ * spring-boot-starter-web, sem dependência nova — suficiente para uma
+ * única chamada HTTP síncrona, sem necessidade de programação reativa.
  */
 @Component
 @ConditionalOnProperty(name = "app.payment.provider", havingValue = "mercadopago")
@@ -52,9 +57,10 @@ public class MercadoPagoPaymentGateway implements PaymentGateway {
     private final RestClient restClient;
     private final String accessToken;
 
-    public MercadoPagoPaymentGateway(RestClient mercadoPagoRestClient,
+    public MercadoPagoPaymentGateway(RestClient.Builder restClientBuilder,
+                                      @Value("${app.mercadopago.base-url}") String baseUrl,
                                       @Value("${app.mercadopago.access-token}") String accessToken) {
-        this.restClient = mercadoPagoRestClient;
+        this.restClient = restClientBuilder.baseUrl(baseUrl).build();
         this.accessToken = accessToken;
     }
 
@@ -93,6 +99,11 @@ public class MercadoPagoPaymentGateway implements PaymentGateway {
             log.warn("MERCADOPAGO_GATEWAY_UNAVAILABLE reason={}", ex.getClass().getSimpleName());
             throw new PaymentGatewayUnavailableException("Mercado Pago indisponível no momento");
         }
+    }
+
+    @Override
+    public String providerName() {
+        return "MERCADOPAGO";
     }
 
     private PaymentGatewayResponse toGatewayResponse(MercadoPagoOrderResponse response) {

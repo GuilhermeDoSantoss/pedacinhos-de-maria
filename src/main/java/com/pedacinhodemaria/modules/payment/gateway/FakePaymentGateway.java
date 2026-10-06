@@ -1,3 +1,4 @@
+// CAMINHO: src/main/java/com/pedacinhodemaria/modules/payment/gateway/FakePaymentGateway.java
 package com.pedacinhodemaria.modules.payment.gateway;
 
 import jakarta.annotation.PostConstruct;
@@ -50,5 +51,10 @@ public class FakePaymentGateway implements PaymentGateway {
         String fakeQrCode = "00020126FAKE-PIX-" + request.paymentId();
         Instant expiresAt = Instant.now().plus(EXPIRATION_MINUTES, ChronoUnit.MINUTES);
         return new PaymentGatewayResponse(fakeTransactionId, fakeQrCode, fakeQrCode, expiresAt);
+    }
+
+    @Override
+    public String providerName() {
+        return "SANDBOX";
     }
 }
