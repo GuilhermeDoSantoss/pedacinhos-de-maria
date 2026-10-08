@@ -1,4 +1,4 @@
-// CAMINHO: src/test/java/com/pedacinhodemaria/modules/payment/service/CreatePaymentUseCaseMercadoPagoGatewayTest.java
+
 package com.pedacinhodemaria.modules.payment.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -65,8 +65,13 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
 
         RestClient.Builder builder = RestClient.builder();
         mockServer = MockRestServiceServer.bindTo(builder).build();
-        RestClient restClient = builder.baseUrl(BASE_URL).build();
-        MercadoPagoPaymentGateway realGateway = new MercadoPagoPaymentGateway(restClient, TOKEN);
+        // Construtor real de MercadoPagoPaymentGateway: (RestClient.Builder,
+        // baseUrl, accessToken) — o builder já está ligado ao
+        // MockRestServiceServer antes de ser passado adiante, então o
+        // .baseUrl(...).build() que o próprio construtor executa continua
+        // produzindo um RestClient interceptado pelo mock (mesmo padrão já
+        // usado em MercadoPagoPaymentGatewayTest.buildGateway(), Fase 3.2).
+        MercadoPagoPaymentGateway realGateway = new MercadoPagoPaymentGateway(builder, BASE_URL, TOKEN);
 
         useCase = new CreatePaymentUseCase(orderRepository, paymentRepository, realGateway, paymentMapper);
 
@@ -96,9 +101,6 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
         verify(paymentRepository).save(captor.capture());
         Payment saved = captor.getValue();
 
-        // Verificado diretamente no Payment persistido, não através do
-        // PaymentMapper mockado — evita testar a fidelidade do próprio
-        // mock em vez do mapeamento real feito por CreatePaymentUseCase.
         assertThat(saved.getProviderTransactionId()).isEqualTo("ORD01example");
         assertThat(saved.getQrCode()).isEqualTo("00020126copiaecola");
         assertThat(saved.getCopyPaste()).isEqualTo("00020126copiaecola");
@@ -119,25 +121,9 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
         var captor = org.mockito.ArgumentCaptor.forClass(Payment.class);
         verify(paymentRepository).save(captor.capture());
 
-        // Prova da correção da pendência: provider vem de
-        // paymentGateway.providerName(), não de uma constante fixa
-        // independente de qual gateway está realmente ativo.
         assertThat(captor.getValue().getProvider()).isEqualTo("MERCADOPAGO");
     }
 
-    /**
-     * Correção da lacuna encontrada no code review da Fase 3.3: o teste
-     * anterior afirmava, só em comentário, que X-Idempotency-Key e
-     * external_reference usavam o paymentId real — sem nenhuma verificação
-     * que de fato provasse isso. Como o paymentId é gerado em runtime
-     * (UUID.randomUUID() dentro de CreatePaymentUseCase), não dá para
-     * conhecê-lo antes de montar a expectativa do mock — por isso o valor
-     * é CAPTURADO da requisição HTTP real (header e corpo) enquanto ela
-     * acontece, e só comparado depois contra o paymentId efetivamente
-     * persistido. Isto detecta uma regressão real (ex.: se alguém trocar
-     * o valor usado como X-Idempotency-Key no adapter), diferente da
-     * versão anterior, que passaria de qualquer forma.
-     */
     @Test
     void xIdempotencyKeyEExternalReferenceUsamORealPaymentIdGeradoEmRuntime() throws Exception {
         AtomicReference<String> capturedIdempotencyKey = new AtomicReference<>();
@@ -166,16 +152,6 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
         mockServer.verify();
     }
 
-    /**
-     * Uma única subclasse de PaymentGatewayException basta aqui:
-     * CreatePaymentUseCase não tem nenhum try/catch em volta da chamada ao
-     * gateway, então a propagação é idêntica para qualquer subtipo —
-     * Authentication/Validation/Conflict/RateLimit/Unavailable não passam
-     * por nenhum branch de código diferente dentro deste use case. Testar
-     * as cinco seria redundante; a cobertura por subtipo já existe em
-     * MercadoPagoPaymentGatewayTest (Fase 3.2), onde cada mapeamento HTTP→
-     * exceção de fato acontece.
-     */
     @Test
     void naoConverteNemEngoleExcecaoDoGateway() {
         mockServer.expect(requestTo(BASE_URL + "/v1/orders")).andRespond(withUnauthorizedRequest());

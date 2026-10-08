@@ -1,3 +1,4 @@
+// CAMINHO: src/test/java/com/pedacinhodemaria/modules/payment/gateway/MercadoPagoPaymentGatewayTest.java
 package com.pedacinhodemaria.modules.payment.gateway;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -25,15 +26,6 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withUnauthorizedRequest;
 
-/**
- * Nenhum destes testes faz chamada de rede real. Os 8 primeiros usam
- * MockRestServiceServer, que intercepta no nível do ClientHttpRequestFactory
- * antes de qualquer socket abrir. O teste de conexão recusada usa um
- * RestClient próprio, com timeout curto explícito — deliberadamente
- * independente do RestClient de produção (ver MercadoPagoRestClientConfig),
- * para nunca depender de configuração externa nem arriscar ficar lento em
- * ambientes de rede diferentes.
- */
 class MercadoPagoPaymentGatewayTest {
 
     private static final String BASE_URL = "https://api.mercadopago.com";
@@ -50,8 +42,7 @@ class MercadoPagoPaymentGatewayTest {
     }
 
     private MercadoPagoPaymentGateway buildGateway() {
-        RestClient restClient = restClientBuilder.baseUrl(BASE_URL).build();
-        return new MercadoPagoPaymentGateway(restClient, TOKEN);
+        return new MercadoPagoPaymentGateway(restClientBuilder, BASE_URL, TOKEN);
     }
 
     @Test
@@ -139,14 +130,15 @@ class MercadoPagoPaymentGatewayTest {
 
     @Test
     void conexaoRecusadaMapeiaParaPaymentGatewayUnavailableException() {
+        // Builder próprio, com timeout curto explícito, só para este teste —
+        // independente do builder ligado ao MockRestServiceServer acima,
+        // para o teste ser rápido e determinístico sem depender de rede.
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(
                 HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build());
         requestFactory.setReadTimeout(Duration.ofSeconds(2));
-        RestClient restClient = RestClient.builder()
-                .baseUrl("http://127.0.0.1:1")
-                .requestFactory(requestFactory)
-                .build();
-        MercadoPagoPaymentGateway gateway = new MercadoPagoPaymentGateway(restClient, TOKEN);
+        RestClient.Builder isolatedBuilder = RestClient.builder().requestFactory(requestFactory);
+        MercadoPagoPaymentGateway gateway =
+                new MercadoPagoPaymentGateway(isolatedBuilder, "http://127.0.0.1:1", TOKEN);
 
         assertThatThrownBy(() -> gateway.createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
                 .isInstanceOf(PaymentGatewayUnavailableException.class);
@@ -179,6 +171,6 @@ class MercadoPagoPaymentGatewayTest {
                     ]
                   }
                 }
-                """.formatted(PAYMENT_ID);
+                """;
     }
 }
