@@ -1,10 +1,10 @@
-// CAMINHO: src/main/java/com/pedacinhodemaria/modules/payment/gateway/MercadoPagoPaymentGateway.java
 package com.pedacinhodemaria.modules.payment.gateway;
 
 import com.pedacinhodemaria.modules.payment.gateway.mercadopago.MercadoPagoOrderRequest;
 import com.pedacinhodemaria.modules.payment.gateway.mercadopago.MercadoPagoOrderResponse;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatusCode;
@@ -56,12 +56,28 @@ public class MercadoPagoPaymentGateway implements PaymentGateway {
 
     private final RestClient restClient;
     private final String accessToken;
+    private final String payerEmail;
+    private final String payerFirstName;
 
+    /** Sem payer configurado: usado pelos testes de componente que não exercitam esse campo. */
+    public MercadoPagoPaymentGateway(RestClient.Builder restClientBuilder, String baseUrl, String accessToken) {
+        this(restClientBuilder, baseUrl, accessToken, null, null);
+    }
+
+    /**
+     * Construtor usado pelo Spring. payerFirstName só existe para dirigir os
+     * cenários de teste do sandbox (valor "APRO") — deve ficar vazio fora dele.
+     */
+    @Autowired
     public MercadoPagoPaymentGateway(RestClient.Builder restClientBuilder,
                                       @Value("${app.mercadopago.base-url}") String baseUrl,
-                                      @Value("${app.mercadopago.access-token}") String accessToken) {
+                                      @Value("${app.mercadopago.access-token}") String accessToken,
+                                      @Value("${app.mercadopago.payer-email:}") String payerEmail,
+                                      @Value("${app.mercadopago.payer-first-name:}") String payerFirstName) {
         this.restClient = restClientBuilder.baseUrl(baseUrl).build();
         this.accessToken = accessToken;
+        this.payerEmail = payerEmail;
+        this.payerFirstName = payerFirstName;
     }
 
     @PostConstruct
@@ -73,12 +89,16 @@ public class MercadoPagoPaymentGateway implements PaymentGateway {
         } else {
             log.info("MERCADOPAGO_GATEWAY_ACTIVE — chamadas reais ao Mercado Pago estão habilitadas.");
         }
+        if (payerEmail == null || payerEmail.isBlank()) {
+            log.warn("MERCADOPAGO_GATEWAY_WITHOUT_PAYER_EMAIL — app.mercadopago.payer-email está vazio; "
+                    + "a API exige payer.email e rejeitará a criação da order.");
+        }
     }
 
     @Override
     public PaymentGatewayResponse createPayment(PaymentGatewayRequest request) {
         MercadoPagoOrderRequest body = MercadoPagoOrderRequest.forPix(
-                request.paymentId(), request.amount(), DEFAULT_EXPIRATION);
+                request.paymentId(), request.amount(), DEFAULT_EXPIRATION, payerEmail, payerFirstName);
 
         try {
             MercadoPagoOrderResponse response = restClient.post()

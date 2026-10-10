@@ -1,48 +1,78 @@
 package com.pedacinhodemaria.modules.payment.gateway.mercadopago;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Duration;
 import java.util.List;
 
 /**
- * Corpo de POST /v1/orders para uma cobrança PIX — construído a partir da
- * documentação oficial do Mercado Pago (Orders API) pesquisada na Fase
- * 3.1 (discovery). AINDA NÃO validado contra uma chamada real de sandbox
- * — nenhuma chamada real foi feita até agora (Fase 3.2 é só preparação).
+ * Corpo de POST /v1/orders para uma cobrança PIX, conforme a documentação
+ * oficial atual do Mercado Pago (Orders API). Valores monetários são
+ * strings com 2 casas; expiration_time vai DENTRO de cada payment; payer.email
+ * é obrigatório para a API.
  *
- * externalReference carrega o nosso paymentId — não o orderCode. É o
- * valor que o webhook do Mercado Pago ecoa de volta (confirmado na
- * documentação), e é exatamente o campo que a Webhook Lambda da Fase 2 já
- * espera encontrar ali (ver eventNormalizer.ts e docs/contracts.md) —
- * usar orderCode aqui exigiria reabrir o contrato da Fase 2 sem necessidade.
+ * externalReference carrega o nosso paymentId (não o orderCode): é o valor
+ * que o webhook devolve e que a Webhook Lambda já espera (docs/contracts.md).
+ *
+ * Ainda não validado contra uma resposta real de sandbox — ver
+ * MercadoPagoSandboxSmokeIT.
  */
 public record MercadoPagoOrderRequest(
         String type,
+        @JsonProperty("total_amount") String totalAmount,
         @JsonProperty("external_reference") String externalReference,
+        @JsonProperty("processing_mode") String processingMode,
         Transactions transactions,
-        @JsonProperty("expiration_time") String expirationTime
+        @JsonInclude(JsonInclude.Include.NON_NULL) Payer payer
 ) {
 
-    public static MercadoPagoOrderRequest forPix(String paymentId, BigDecimal amount, Duration expiration) {
+    public static MercadoPagoOrderRequest forPix(String paymentId, BigDecimal amount, Duration expiration,
+                                                 String payerEmail, String payerFirstName) {
+        String money = toMoney(amount);
+        PaymentItem payment = new PaymentItem(money, new PaymentMethod("pix", "bank_transfer"), expiration.toString());
         return new MercadoPagoOrderRequest(
                 "online",
+                money,
                 paymentId,
-                new Transactions(List.of(new PaymentItem(amount, new PaymentMethod("pix", "bank_transfer")))),
-                expiration.toString()
+                "automatic",
+                new Transactions(List.of(payment)),
+                Payer.of(payerEmail, payerFirstName)
         );
+    }
+
+    /**
+     * UNNECESSARY: um valor com mais de 2 casas lança ArithmeticException em
+     * vez de ser arredondado em silêncio — dinheiro nunca é alterado sem aviso.
+     */
+    private static String toMoney(BigDecimal amount) {
+        return amount.setScale(2, RoundingMode.UNNECESSARY).toPlainString();
     }
 
     public record Transactions(List<PaymentItem> payments) {
     }
 
     public record PaymentItem(
-            BigDecimal amount,
-            @JsonProperty("payment_method") PaymentMethod paymentMethod
+            String amount,
+            @JsonProperty("payment_method") PaymentMethod paymentMethod,
+            @JsonProperty("expiration_time") String expirationTime
     ) {
     }
 
     public record PaymentMethod(String id, String type) {
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Payer(String email, @JsonProperty("first_name") String firstName) {
+
+        /** Sem e-mail não há payer: a API vai rejeitar, e o gateway já avisa no startup. */
+        static Payer of(String email, String firstName) {
+            if (email == null || email.isBlank()) {
+                return null;
+            }
+            return new Payer(email, firstName == null || firstName.isBlank() ? null : firstName);
+        }
     }
 }
