@@ -4,7 +4,6 @@ import com.pedacinhodemaria.modules.payment.gateway.mercadopago.MercadoPagoOrder
 import com.pedacinhodemaria.modules.payment.gateway.mercadopago.MercadoPagoOrderResponse;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatusCode;
@@ -12,6 +11,7 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.time.Duration;
@@ -26,14 +26,15 @@ import java.time.Instant;
  * nenhum @Value deste construtor é sequer avaliado — é isso que garante
  * que o projeto sobe normalmente sem Access Token nenhum configurado.
  *
- * NENHUMA chamada real foi feita nem testada contra a API do Mercado Pago
- * até agora — o mapeamento de request/response é construído a partir da
- * documentação oficial pesquisada no discovery, nunca de uma resposta real
- * capturada em sandbox. Os pontos de menor confiança estão marcados
- * explicitamente em MercadoPagoOrderResponse. CreatePaymentUseCase já
- * consome este gateway em produção quando app.payment.provider=mercadopago
- * está ativo — "ainda não chamado de verdade" descreve a falta de
- * credencial/validação em sandbox, não falta de integração no código.
+ * NENHUMA chamada real foi feita contra a API do Mercado Pago até agora: o
+ * mapeamento segue a documentação oficial, não uma resposta capturada em
+ * sandbox (ver MercadoPagoSandboxSmokeIT).
+ *
+ * payer.email é obrigatório na API para PIX online, e o sistema não coleta
+ * e-mail do cliente (decisão de produto). Por isso o payer só é enviado se o
+ * PaymentGatewayRequest o trouxer — hoje nenhum fluxo de produção o traz, e a
+ * API rejeitará a criação (PaymentGatewayValidationException). Isso é
+ * deliberado: nenhum e-mail fixo ou fictício é inventado aqui.
  *
  * RestClient (não WebClient/Feign/OkHttp) porque já está disponível via
  * spring-boot-starter-web, sem dependência nova — suficiente para uma
@@ -48,36 +49,19 @@ public class MercadoPagoPaymentGateway implements PaymentGateway {
 
     /**
      * 24h — mesmo padrão default documentado pelo Mercado Pago para PIX.
-     * Controlado por nós (não lido de nenhum campo de resposta) — ver
-     * javadoc de MercadoPagoOrderResponse sobre por que expiresAt é
-     * calculado a partir disto, não de um campo da resposta.
+     * Controlado por nós: a documentação não mostra campo de expiração na
+     * resposta, então expiresAt é calculado a partir disto.
      */
     private static final Duration DEFAULT_EXPIRATION = Duration.ofDays(1);
 
     private final RestClient restClient;
     private final String accessToken;
-    private final String payerEmail;
-    private final String payerFirstName;
 
-    /** Sem payer configurado: usado pelos testes de componente que não exercitam esse campo. */
-    public MercadoPagoPaymentGateway(RestClient.Builder restClientBuilder, String baseUrl, String accessToken) {
-        this(restClientBuilder, baseUrl, accessToken, null, null);
-    }
-
-    /**
-     * Construtor usado pelo Spring. payerFirstName só existe para dirigir os
-     * cenários de teste do sandbox (valor "APRO") — deve ficar vazio fora dele.
-     */
-    @Autowired
     public MercadoPagoPaymentGateway(RestClient.Builder restClientBuilder,
                                       @Value("${app.mercadopago.base-url}") String baseUrl,
-                                      @Value("${app.mercadopago.access-token}") String accessToken,
-                                      @Value("${app.mercadopago.payer-email:}") String payerEmail,
-                                      @Value("${app.mercadopago.payer-first-name:}") String payerFirstName) {
+                                      @Value("${app.mercadopago.access-token}") String accessToken) {
         this.restClient = restClientBuilder.baseUrl(baseUrl).build();
         this.accessToken = accessToken;
-        this.payerEmail = payerEmail;
-        this.payerFirstName = payerFirstName;
     }
 
     @PostConstruct
@@ -89,16 +73,14 @@ public class MercadoPagoPaymentGateway implements PaymentGateway {
         } else {
             log.info("MERCADOPAGO_GATEWAY_ACTIVE — chamadas reais ao Mercado Pago estão habilitadas.");
         }
-        if (payerEmail == null || payerEmail.isBlank()) {
-            log.warn("MERCADOPAGO_GATEWAY_WITHOUT_PAYER_EMAIL — app.mercadopago.payer-email está vazio; "
-                    + "a API exige payer.email e rejeitará a criação da order.");
-        }
     }
 
     @Override
     public PaymentGatewayResponse createPayment(PaymentGatewayRequest request) {
+        PaymentGatewayRequest.Payer payer = request.payer();
         MercadoPagoOrderRequest body = MercadoPagoOrderRequest.forPix(
-                request.paymentId(), request.amount(), DEFAULT_EXPIRATION, payerEmail, payerFirstName);
+                request.paymentId(), request.amount(), DEFAULT_EXPIRATION,
+                payer == null ? null : payer.email(), payer == null ? null : payer.firstName());
 
         try {
             MercadoPagoOrderResponse response = restClient.post()
@@ -118,6 +100,10 @@ public class MercadoPagoPaymentGateway implements PaymentGateway {
             // (pode conter detalhes de rede/infra) na mensagem da exceção.
             log.warn("MERCADOPAGO_GATEWAY_UNAVAILABLE reason={}", ex.getClass().getSimpleName());
             throw new PaymentGatewayUnavailableException("Mercado Pago indisponível no momento");
+        } catch (RestClientException ex) {
+            // 2xx com corpo que não pôde ser lido (ex.: não-JSON). Sem a causa
+            // na mensagem, que poderia reproduzir trechos do corpo.
+            throw invalidResponse("corpo ilegível");
         }
     }
 
@@ -127,13 +113,23 @@ public class MercadoPagoPaymentGateway implements PaymentGateway {
     }
 
     private PaymentGatewayResponse toGatewayResponse(MercadoPagoOrderResponse response) {
-        var payment = response.firstPayment();
-        return new PaymentGatewayResponse(
-                response.id(),
-                payment.qrCode(),
-                payment.qrCode(),
-                Instant.now().plus(DEFAULT_EXPIRATION)
-        );
+        if (response == null || isBlank(response.id())) {
+            throw invalidResponse("order sem id");
+        }
+        String qrCode = response.firstPayment().map(MercadoPagoOrderResponse.PaymentItem::qrCode).orElse(null);
+        if (isBlank(qrCode)) {
+            throw invalidResponse("sem qr_code em transactions.payments[0].payment_method");
+        }
+        return new PaymentGatewayResponse(response.id(), qrCode, qrCode, Instant.now().plus(DEFAULT_EXPIRATION));
+    }
+
+    private PaymentGatewayInvalidResponseException invalidResponse(String reason) {
+        log.error("MERCADOPAGO_GATEWAY_INVALID_RESPONSE reason={}", reason);
+        return new PaymentGatewayInvalidResponseException("Resposta inesperada do Mercado Pago");
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     /**

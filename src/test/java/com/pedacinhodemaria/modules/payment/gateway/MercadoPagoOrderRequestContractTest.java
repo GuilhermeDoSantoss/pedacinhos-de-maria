@@ -1,3 +1,4 @@
+// src/test/.../payment/gateway/MercadoPagoOrderRequestContractTest.java
 package com.pedacinhodemaria.modules.payment.gateway;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -25,11 +26,13 @@ class MercadoPagoOrderRequestContractTest {
 
     private RestClient.Builder builder;
     private MockRestServiceServer mockServer;
+    private MercadoPagoPaymentGateway gateway;
 
     @BeforeEach
     void setUp() {
         builder = RestClient.builder();
         mockServer = MockRestServiceServer.bindTo(builder).build();
+        gateway = new MercadoPagoPaymentGateway(builder, BASE_URL, "test-access-token");
     }
 
     @Test
@@ -45,11 +48,10 @@ class MercadoPagoOrderRequestContractTest {
                 .andExpect(jsonPath("$.transactions.payments[0].expiration_time").exists())
                 .andExpect(jsonPath("$.expiration_time").doesNotExist())
                 .andExpect(jsonPath("$.payer.email").value("comprador@example.com"))
-                .andExpect(jsonPath("$.payer.first_name").value("APRO"))
+                .andExpect(jsonPath("$.payer.first_name").value("Fulano"))
                 .andRespond(withSuccess(successBody(), MediaType.APPLICATION_JSON));
 
-        gateway("comprador@example.com", "APRO")
-                .createPayment(new PaymentGatewayRequest(PAYMENT_ID, new BigDecimal("42.50")));
+        gateway.createPayment(request("42.50", new PaymentGatewayRequest.Payer("comprador@example.com", "Fulano")));
 
         mockServer.verify();
     }
@@ -61,20 +63,18 @@ class MercadoPagoOrderRequestContractTest {
                 .andExpect(jsonPath("$.transactions.payments[0].amount").value("10.50"))
                 .andRespond(withSuccess(successBody(), MediaType.APPLICATION_JSON));
 
-        gateway("comprador@example.com", null)
-                .createPayment(new PaymentGatewayRequest(PAYMENT_ID, new BigDecimal("10.5")));
+        gateway.createPayment(request("10.5", null));
 
         mockServer.verify();
     }
 
     @Test
-    void semPayerConfiguradoOCampoPayerEOmitido() {
+    void semPayerNoRequestOCampoPayerEOmitido() {
         mockServer.expect(requestTo(BASE_URL + "/v1/orders"))
                 .andExpect(jsonPath("$.payer").doesNotExist())
                 .andRespond(withSuccess(successBody(), MediaType.APPLICATION_JSON));
 
-        new MercadoPagoPaymentGateway(builder, BASE_URL, "test-access-token")
-                .createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN));
+        gateway.createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN));
 
         mockServer.verify();
     }
@@ -86,24 +86,21 @@ class MercadoPagoOrderRequestContractTest {
                 .andExpect(jsonPath("$.payer.first_name").doesNotExist())
                 .andRespond(withSuccess(successBody(), MediaType.APPLICATION_JSON));
 
-        gateway("comprador@example.com", "")
-                .createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN));
+        gateway.createPayment(request("10.00", new PaymentGatewayRequest.Payer("comprador@example.com", "")));
 
         mockServer.verify();
     }
 
     @Test
     void valorComMaisDeDuasCasasFalhaAltoSemChamarOProvider() {
-        MercadoPagoPaymentGateway gateway = gateway("comprador@example.com", null);
-
-        assertThatThrownBy(() -> gateway.createPayment(new PaymentGatewayRequest(PAYMENT_ID, new BigDecimal("10.005"))))
+        assertThatThrownBy(() -> gateway.createPayment(request("10.005", null)))
                 .isInstanceOf(ArithmeticException.class);
 
         mockServer.verify();
     }
 
-    private MercadoPagoPaymentGateway gateway(String payerEmail, String payerFirstName) {
-        return new MercadoPagoPaymentGateway(builder, BASE_URL, "test-access-token", payerEmail, payerFirstName);
+    private PaymentGatewayRequest request(String amount, PaymentGatewayRequest.Payer payer) {
+        return new PaymentGatewayRequest(PAYMENT_ID, new BigDecimal(amount), payer);
     }
 
     private String successBody() {

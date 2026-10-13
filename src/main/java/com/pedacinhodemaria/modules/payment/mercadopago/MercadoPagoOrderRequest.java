@@ -67,7 +67,7 @@ public record MercadoPagoOrderRequest(
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Payer(String email, @JsonProperty("first_name") String firstName) {
 
-        /** Sem e-mail não há payer: a API vai rejeitar, e o gateway já avisa no startup. */
+        /** Sem e-mail não há payer: a API o exige, então enviar só o nome seria inútil. */
         static Payer of(String email, String firstName) {
             if (email == null || email.isBlank()) {
                 return null;

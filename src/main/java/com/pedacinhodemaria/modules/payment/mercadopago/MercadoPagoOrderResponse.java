@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Resposta de POST /v1/orders — campos mapeados a partir da documentação
@@ -28,17 +29,12 @@ public record MercadoPagoOrderResponse(
         Transactions transactions
 ) {
 
-    public PaymentItem firstPayment() {
+    /** Vazio quando a order veio sem payments (ex.: ainda em processamento assíncrono). */
+    public Optional<PaymentItem> firstPayment() {
         if (transactions == null || transactions.payments() == null || transactions.payments().isEmpty()) {
-            // Deixado estourar sem tradução para PaymentGatewayException de
-            // propósito: uma resposta 2xx sem nenhum payment é uma forma
-            // inesperada que merece investigação manual imediata (visível
-            // como 500 via GlobalExceptionHandler), não um erro de negócio
-            // silenciosamente classificado em alguma das categorias conhecidas.
-            throw new IllegalStateException(
-                    "Resposta do Mercado Pago sem nenhum payment em transactions.payments");
+            return Optional.empty();
         }
-        return transactions.payments().get(0);
+        return Optional.ofNullable(transactions.payments().get(0));
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
