@@ -1,4 +1,3 @@
-
 package com.pedacinhodemaria.modules.payment.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -19,6 +18,7 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
@@ -35,15 +35,10 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withUnauthorizedRequest;
 
 /**
- * Renomeado de "...IntegrationTest" para "...GatewayTest": não há Mongo
- * real, HTTP real nem container Spring aqui — é um teste de componente
- * (CreatePaymentUseCase colaborando com a instância REAL de
- * MercadoPagoPaymentGateway, não um mock de PaymentGateway), com
- * OrderRepository/PaymentRepository/PaymentMapper mockados e o HTTP do
- * gateway isolado via MockRestServiceServer. "IntegrationTest" exagerava o
- * nível de integração real exercitado (achado do code review da Fase 3.3).
- *
- * Nenhuma chamada real ao Mercado Pago acontece em nenhum destes testes.
+ * Teste de componente: CreatePaymentUseCase colaborando com a instância REAL
+ * de MercadoPagoPaymentGateway (não um mock de PaymentGateway). Repositórios
+ * e mapper são mockados; o HTTP do gateway é isolado via
+ * MockRestServiceServer. Nenhuma chamada real ao Mercado Pago acontece aqui.
  */
 class CreatePaymentUseCaseMercadoPagoGatewayTest {
 
@@ -65,12 +60,8 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
 
         RestClient.Builder builder = RestClient.builder();
         mockServer = MockRestServiceServer.bindTo(builder).build();
-        // Construtor real de MercadoPagoPaymentGateway: (RestClient.Builder,
-        // baseUrl, accessToken) — o builder já está ligado ao
-        // MockRestServiceServer antes de ser passado adiante, então o
-        // .baseUrl(...).build() que o próprio construtor executa continua
-        // produzindo um RestClient interceptado pelo mock (mesmo padrão já
-        // usado em MercadoPagoPaymentGatewayTest.buildGateway(), Fase 3.2).
+        // Construtor real: (RestClient.Builder, baseUrl, accessToken). O builder
+        // já está ligado ao mock quando o construtor chama .baseUrl(...).build().
         MercadoPagoPaymentGateway realGateway = new MercadoPagoPaymentGateway(builder, BASE_URL, TOKEN);
 
         useCase = new CreatePaymentUseCase(orderRepository, paymentRepository, realGateway, paymentMapper);
@@ -102,9 +93,9 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
         Payment saved = captor.getValue();
 
         assertThat(saved.getProviderTransactionId()).isEqualTo("ORD01example");
-        assertThat(saved.getQrCode()).isEqualTo("00020126copiaecola");
         assertThat(saved.getCopyPaste()).isEqualTo("00020126copiaecola");
-        assertThat(saved.getExpiresAt()).isNotNull();
+        assertThat(saved.getQrCode()).isEqualTo("iVBORfake==");
+        assertThat(saved.getExpiresAt()).isEqualTo(Instant.parse("2026-10-08T17:32:10Z"));
         assertThat(saved.getPaymentId()).isNotBlank();
         assertThat(saved.getProviderTransactionId()).isNotEqualTo(saved.getPaymentId());
 
@@ -170,8 +161,10 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
                     "payments": [
                       {
                         "id": "PAY01example",
+                        "date_of_expiration": "2026-10-08T14:32:10.000-03:00",
                         "payment_method": {
-                          "qr_code": "00020126copiaecola"
+                          "qr_code": "00020126copiaecola",
+                          "qr_code_base64": "iVBORfake=="
                         }
                       }
                     ]

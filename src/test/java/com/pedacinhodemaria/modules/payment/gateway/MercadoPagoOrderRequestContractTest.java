@@ -1,4 +1,3 @@
-// src/test/.../payment/gateway/MercadoPagoOrderRequestContractTest.java
 package com.pedacinhodemaria.modules.payment.gateway;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -105,7 +104,7 @@ class MercadoPagoOrderRequestContractTest {
 
     private String successBody() {
         return """
-                {"id":"ORD01example","transactions":{"payments":[{"id":"PAY01example","payment_method":{"qr_code":"00020126copiaecola"}}]}}
+                {"id":"ORD01example","transactions":{"payments":[{"id":"PAY01example","date_of_expiration":"2026-10-08T14:32:10.000-03:00","payment_method":{"qr_code":"00020126copiaecola"}}]}}
                 """;
     }
 }

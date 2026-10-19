@@ -1,4 +1,3 @@
-// CAMINHO: src/test/java/com/pedacinhodemaria/modules/payment/gateway/MercadoPagoPaymentGatewayTest.java
 package com.pedacinhodemaria.modules.payment.gateway;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -13,6 +12,7 @@ import org.springframework.web.client.RestClient;
 import java.math.BigDecimal;
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -59,9 +59,10 @@ class MercadoPagoPaymentGatewayTest {
                 .createPayment(new PaymentGatewayRequest(PAYMENT_ID, new BigDecimal("42.50")));
 
         assertThat(response.providerTransactionId()).isEqualTo("ORD01example");
-        assertThat(response.qrCode()).isEqualTo("00020126copiaecola");
+        // copyPaste = texto (qr_code); qrCode = imagem (qr_code_base64); expiração = a do provider
         assertThat(response.copyPaste()).isEqualTo("00020126copiaecola");
-        assertThat(response.expiresAt()).isNotNull();
+        assertThat(response.qrCode()).isEqualTo("iVBORfake==");
+        assertThat(response.expiresAt()).isEqualTo(Instant.parse("2026-10-08T17:32:10Z"));
         mockServer.verify();
     }
 
@@ -163,6 +164,7 @@ class MercadoPagoPaymentGatewayTest {
                       {
                         "id": "PAY01example",
                         "status": "processed",
+                        "date_of_expiration": "2026-10-08T14:32:10.000-03:00",
                         "payment_method": {
                           "qr_code": "00020126copiaecola",
                           "qr_code_base64": "iVBORfake=="
@@ -171,6 +173,6 @@ class MercadoPagoPaymentGatewayTest {
                     ]
                   }
                 }
-                """;
+                """.formatted(PAYMENT_ID);
     }
 }
