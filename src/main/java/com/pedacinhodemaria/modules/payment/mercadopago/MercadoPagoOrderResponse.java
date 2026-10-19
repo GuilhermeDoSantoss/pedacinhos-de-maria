@@ -7,21 +7,16 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Resposta de POST /v1/orders — campos mapeados a partir da documentação
- * oficial pesquisada na Fase 3.1. @JsonIgnoreProperties(ignoreUnknown =
- * true) em todos os níveis porque a resposta real tem bem mais campos do
- * que usamos (status/status_detail no nível da order, por exemplo — não
- * precisamos deles para montar PaymentGatewayResponse).
+ * Resposta de POST /v1/orders. @JsonIgnoreProperties(ignoreUnknown = true) em
+ * todos os níveis: só lemos o que o adapter usa (id da order, e por payment:
+ * id, date_of_expiration, qr_code e qr_code_base64).
  *
- * ⚠️ MENOR CONFIANÇA, A CONFIRMAR NA PRIMEIRA CHAMADA DE SANDBOX: a
- * localização exata de qr_code dentro de payment_method. Se a resposta
- * real tiver outra estrutura, o ajuste fica isolado a esta classe — nunca
- * se propaga para PaymentGatewayResponse, Payment ou qualquer camada acima.
+ * Order ID (id da order) e Payment ID (id dentro de transactions.payments) são
+ * identificadores distintos; o adapter usa o da order como providerTransactionId.
  *
- * expiresAt NÃO é lido de nenhum campo desta resposta — é calculado pelo
- * adapter a partir da duração que NÓS enviamos em expiration_time (ver
- * MercadoPagoPaymentGateway), evitando depender de um nome de campo de
- * resposta ainda não confirmado para algo que já controlamos no request.
+ * date_of_expiration é lido de transactions.payments[0] e interpretado como
+ * ISO-8601 com offset pelo adapter; a documentação publicada não o lista, então
+ * o smoke test (MercadoPagoSandboxSmokeIT) falha se ele não estiver nesse caminho.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record MercadoPagoOrderResponse(
@@ -44,10 +39,17 @@ public record MercadoPagoOrderResponse(
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record PaymentItem(
             String id,
+            @JsonProperty("date_of_expiration") String dateOfExpiration,
             @JsonProperty("payment_method") PaymentMethod paymentMethod
     ) {
+        /** Texto "copia e cola" do PIX. */
         public String qrCode() {
             return paymentMethod != null ? paymentMethod.qrCode() : null;
+        }
+
+        /** Imagem do QR code em base64 (sem prefixo data:). */
+        public String qrCodeBase64() {
+            return paymentMethod != null ? paymentMethod.qrCodeBase64() : null;
         }
     }
 

@@ -16,6 +16,8 @@ import org.springframework.web.client.RestClientResponseException;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 
 /**
  * Adapter real de PaymentGateway para o Mercado Pago (Orders API).
@@ -26,9 +28,9 @@ import java.time.Instant;
  * nenhum @Value deste construtor é sequer avaliado — é isso que garante
  * que o projeto sobe normalmente sem Access Token nenhum configurado.
  *
- * NENHUMA chamada real foi feita contra a API do Mercado Pago até agora: o
- * mapeamento segue a documentação oficial, não uma resposta capturada em
- * sandbox (ver MercadoPagoSandboxSmokeIT).
+ * Criação de order PIX e idempotência validadas contra o SANDBOX real pelo
+ * MercadoPagoSandboxSmokeIT (execução explícita). Produção não foi validada
+ * nem ativada.
  *
  * payer.email é obrigatório na API para PIX online, e o sistema não coleta
  * e-mail do cliente (decisão de produto). Por isso o payer só é enviado se o
@@ -48,11 +50,10 @@ public class MercadoPagoPaymentGateway implements PaymentGateway {
     private static final String ORDERS_PATH = "/v1/orders";
 
     /**
-     * 24h — mesmo padrão default documentado pelo Mercado Pago para PIX.
-     * Controlado por nós: a documentação não mostra campo de expiração na
-     * resposta, então expiresAt é calculado a partir disto.
+     * Duração solicitada no request (24h, o padrão documentado para PIX). A
+     * expiração gravada no Payment vem da resposta do provider, não desta constante.
      */
-    private static final Duration DEFAULT_EXPIRATION = Duration.ofDays(1);
+    private static final Duration REQUESTED_EXPIRATION = Duration.ofDays(1);
 
     private final RestClient restClient;
     private final String accessToken;
@@ -79,7 +80,7 @@ public class MercadoPagoPaymentGateway implements PaymentGateway {
     public PaymentGatewayResponse createPayment(PaymentGatewayRequest request) {
         PaymentGatewayRequest.Payer payer = request.payer();
         MercadoPagoOrderRequest body = MercadoPagoOrderRequest.forPix(
-                request.paymentId(), request.amount(), DEFAULT_EXPIRATION,
+                request.paymentId(), request.amount(), REQUESTED_EXPIRATION,
                 payer == null ? null : payer.email(), payer == null ? null : payer.firstName());
 
         try {
@@ -112,15 +113,37 @@ public class MercadoPagoPaymentGateway implements PaymentGateway {
         return "MERCADOPAGO";
     }
 
+    /**
+     * Mapeamento para o contrato do port: copyPaste recebe o texto (qr_code) e
+     * qrCode recebe a imagem (qr_code_base64, opcional). A expiração é a do
+     * provider; sem ela (ou ilegível) a resposta é rejeitada, em vez de cair em
+     * um relógio local que seria uma segunda fonte de verdade.
+     */
     private PaymentGatewayResponse toGatewayResponse(MercadoPagoOrderResponse response) {
         if (response == null || isBlank(response.id())) {
             throw invalidResponse("order sem id");
         }
-        String qrCode = response.firstPayment().map(MercadoPagoOrderResponse.PaymentItem::qrCode).orElse(null);
-        if (isBlank(qrCode)) {
+        MercadoPagoOrderResponse.PaymentItem payment = response.firstPayment()
+                .orElseThrow(() -> invalidResponse("order sem transactions.payments[0]"));
+        if (isBlank(payment.qrCode())) {
             throw invalidResponse("sem qr_code em transactions.payments[0].payment_method");
         }
-        return new PaymentGatewayResponse(response.id(), qrCode, qrCode, Instant.now().plus(DEFAULT_EXPIRATION));
+        return new PaymentGatewayResponse(
+                response.id(),
+                isBlank(payment.qrCodeBase64()) ? null : payment.qrCodeBase64(),
+                payment.qrCode(),
+                parseExpiration(payment.dateOfExpiration()));
+    }
+
+    private Instant parseExpiration(String dateOfExpiration) {
+        if (isBlank(dateOfExpiration)) {
+            throw invalidResponse("sem date_of_expiration em transactions.payments[0]");
+        }
+        try {
+            return OffsetDateTime.parse(dateOfExpiration).toInstant();
+        } catch (DateTimeParseException ex) {
+            throw invalidResponse("date_of_expiration fora do formato ISO-8601 com offset");
+        }
     }
 
     private PaymentGatewayInvalidResponseException invalidResponse(String reason) {

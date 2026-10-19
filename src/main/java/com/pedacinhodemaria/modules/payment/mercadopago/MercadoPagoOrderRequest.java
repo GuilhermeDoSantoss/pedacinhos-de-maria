@@ -17,8 +17,8 @@ import java.util.List;
  * externalReference carrega o nosso paymentId (não o orderCode): é o valor
  * que o webhook devolve e que a Webhook Lambda já espera (docs/contracts.md).
  *
- * Ainda não validado contra uma resposta real de sandbox — ver
- * MercadoPagoSandboxSmokeIT.
+ * Aceito pelo sandbox real (MercadoPagoSandboxSmokeIT), inclusive
+ * expiration_time no formato ISO-8601 de duração.
  */
 public record MercadoPagoOrderRequest(
         String type,
