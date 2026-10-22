@@ -1,1 +1,0 @@
-{"version":3,"file":"hmacSigner.js","sourceRoot":"","sources":["../src/hmacSigner.ts"],"names":[],"mappings":";;AAgBA,kCAEC;AAlBD,mCAAoC;AAEpC;;;;;;;;;;;;;GAaG;AACH,SAAgB,WAAW,CAAC,OAAe,EAAE,MAAc,EAAE,qBAA6B;IACxF,OAAO,IAAA,mBAAU,EAAC,QAAQ,EAAE,MAAM,CAAC,CAAC,MAAM,CAAC,GAAG,qBAAqB,IAAI,OAAO,EAAE,CAAC,CAAC,MAAM,CAAC,KAAK,CAAC,CAAC;AAClG,CAAC"}

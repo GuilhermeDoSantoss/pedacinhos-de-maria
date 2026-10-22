@@ -34,3 +34,6 @@ build/
 
 # AWS SAM - build local
 .aws-sam/
+/consumer-lambda/dist/
+/webhook-lambda/dist/
+/.gitignore.save
