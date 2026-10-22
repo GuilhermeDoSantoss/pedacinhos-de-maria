@@ -1,76 +1,93 @@
 import { NormalizedPaymentEvent, PaymentEventType } from "./types";
 
 /**
- * Formato de fixture usado nesta fase, na ausência de um provider real
- * integrado (ver contrato aprovado — Fase 2 não faz a integração
- * definitiva). O adapter real, na Fase 3, substitui só esta função por
- * outra que entenda o payload nativo do provider escolhido; nada além dela
- * precisa mudar (handler.ts, signatureVerifier.ts e sqsPublisher.ts
- * continuam iguais).
- *
- * external_reference é o pressuposto central deste contrato: assume que o
- * provider ecoa de volta, no webhook, a mesma referência que enviamos na
- * criação do pagamento (PaymentGatewayRequest.paymentId, do lado Spring).
- * Se o provider real escolhido não suportar isso, este contrato precisa
- * ser revisto na Fase 3 — não é resolvível com fixtures simulados agora.
+ * Notificação `order` do Mercado Pago (Orders API) — só os campos usados. O `data` completo
+ * (status, external_reference, transactions) vem no corpo, que NÃO é assinado: é tratado como
+ * dica, e o Spring deve confirmar o estado junto ao provedor antes de agir (Fase 6).
  */
-export interface RawProviderPayload {
-  event_id: string;
-  external_reference: string;
-  order_code?: string;
-  status: string;
-  occurred_at: string;
-  provider: string;
-  [key: string]: unknown;
-}
-
-const STATUS_TO_EVENT_TYPE: Record<string, PaymentEventType> = {
-  approved: "PAYMENT_APPROVED",
-  failed: "PAYMENT_FAILED",
-  expired: "PAYMENT_EXPIRED",
-  cancelled: "PAYMENT_CANCELLED",
-};
-
-export class UnsupportedPaymentStatusError extends Error {
-  constructor(status: string) {
-    super(`Status de pagamento não suportado pelo contrato interno: ${status}`);
-    this.name = "UnsupportedPaymentStatusError";
-  }
+export interface MercadoPagoOrderNotification {
+  action?: string;
+  type?: string;
+  date_created?: string;
+  live_mode?: boolean;
+  data?: {
+    id?: string;
+    external_reference?: string;
+    status?: string;
+    status_detail?: string;
+    transactions?: { payments?: Array<{ id?: string }> };
+  };
 }
 
 export class MissingRequiredFieldError extends Error {
   constructor(field: string) {
-    super(`Campo obrigatório ausente no payload do provider: ${field}`);
+    super(`Campo obrigatório ausente ou inválido na notificação do provider: ${field}`);
     this.name = "MissingRequiredFieldError";
   }
 }
 
-export function normalize(raw: RawProviderPayload): NormalizedPaymentEvent {
-  requireField(raw.event_id, "event_id");
-  requireField(raw.external_reference, "external_reference");
-  requireField(raw.status, "status");
-  requireField(raw.occurred_at, "occurred_at");
-  requireField(raw.provider, "provider");
-
-  const eventType = STATUS_TO_EVENT_TYPE[raw.status];
-  if (!eventType) {
-    throw new UnsupportedPaymentStatusError(raw.status);
+/** O data.id do corpo difere do data.id assinado na query: possível adulteração. */
+export class OrderIdMismatchError extends Error {
+  constructor() {
+    super("data.id do corpo difere do data.id assinado da query");
+    this.name = "OrderIdMismatchError";
   }
+}
+
+/**
+ * Devolve o evento normalizado, ou null quando a notificação é legítima mas não acionável
+ * (outro tipo de tópico, ou estado não terminal como action_required): a Lambda responde 200
+ * sem enfileirar, para o provedor não reenviar para sempre.
+ */
+export function normalize(raw: MercadoPagoOrderNotification, signedDataId: string): NormalizedPaymentEvent | null {
+  if (raw.type !== "order") return null;
+
+  const data = raw.data;
+  const orderId = requireString(data?.id, "data.id");
+  const paymentId = requireString(data?.external_reference, "data.external_reference");
+  const status = requireString(data?.status, "data.status");
+  const action = requireString(raw.action, "action");
+  const occurredAt = toIsoDate(raw.date_created);
+
+  if (orderId !== signedDataId) throw new OrderIdMismatchError();
+
+  const eventType = toEventType(status, data?.status_detail);
+  if (!eventType) return null;
 
   return {
     schemaVersion: 1,
-    providerEventId: raw.event_id,
-    paymentId: raw.external_reference,
-    orderCode: raw.order_code,
+    // Determinístico: reenvios do mesmo estado terminal da mesma order colapsam em DUPLICATE no Spring.
+    providerEventId: `${orderId}:${eventType}`,
+    paymentId,
     eventType,
-    occurredAt: raw.occurred_at,
-    provider: raw.provider,
-    payload: raw,
+    occurredAt,
+    provider: "MERCADOPAGO",
+    payload: {
+      orderId,
+      action,
+      orderStatus: status,
+      orderStatusDetail: data?.status_detail,
+      providerPaymentId: data?.transactions?.payments?.[0]?.id,
+      liveMode: raw.live_mode,
+    },
   };
 }
 
-function requireField(value: unknown, field: string): void {
-  if (value === undefined || value === null || value === "") {
-    throw new MissingRequiredFieldError(field);
-  }
+function toEventType(status: string, detail: string | undefined): PaymentEventType | undefined {
+  if (status === "processed" && detail === "accredited") return "PAYMENT_APPROVED";
+  if (status === "expired" || detail === "expired") return "PAYMENT_EXPIRED";
+  if (status === "canceled" || status === "cancelled") return "PAYMENT_CANCELLED";
+  if (status === "failed") return "PAYMENT_FAILED";
+  return undefined;
+}
+
+function requireString(value: unknown, field: string): string {
+  if (typeof value !== "string" || value.trim() === "") throw new MissingRequiredFieldError(field);
+  return value;
+}
+
+function toIsoDate(value: unknown): string {
+  const date = typeof value === "string" ? new Date(value) : undefined;
+  if (!date || Number.isNaN(date.getTime())) throw new MissingRequiredFieldError("date_created");
+  return date.toISOString();
 }
