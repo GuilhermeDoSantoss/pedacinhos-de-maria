@@ -7,6 +7,9 @@ const VALID_EVENT_TYPES: readonly PaymentEventType[] = [
   "PAYMENT_CANCELLED",
 ];
 
+/** paymentId vira um segmento de URL: só caracteres seguros, sem "/", "?", "#", "." nem "%". */
+const SAFE_PAYMENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
 export class InvalidEventContractError extends Error {
   constructor(reason: string) {
     super(`Mensagem SQS não atende ao contrato interno: ${reason}`);
@@ -40,6 +43,9 @@ export function validateNormalizedPaymentEvent(value: unknown): NormalizedPaymen
 
   requireNonEmptyString(candidate.providerEventId, "providerEventId");
   requireNonEmptyString(candidate.paymentId, "paymentId");
+  if (!SAFE_PAYMENT_ID.test(candidate.paymentId as string)) {
+    throw new InvalidEventContractError("paymentId com formato inválido");
+  }
   requireNonEmptyString(candidate.provider, "provider");
   requireNonEmptyString(candidate.occurredAt, "occurredAt");
 
