@@ -1,14 +1,18 @@
 import { signRequest } from "./hmacSigner";
 
+/** Valores de ApplyEventResult devolvidos pelo Spring (PaymentEventResponse). */
+export type PaymentEventResult = "APPLIED" | "DUPLICATE" | "IGNORED_OUT_OF_ORDER" | "ANOMALY";
+const VALID_RESULTS: readonly string[] = ["APPLIED", "DUPLICATE", "IGNORED_OUT_OF_ORDER", "ANOMALY"];
+
 /**
- * Classificação do resultado da chamada — a única decisão que esta Lambda
- * toma sobre o resultado HTTP é "concluir a mensagem" vs "deixar retry via
- * SQS acontecer" (ver matriz de retry aprovada). Nunca decide nada sobre o
- * significado financeiro do evento — isso é só do Spring.
+ * Classificação do resultado da chamada. Só um 2xx com corpo válido conclui a
+ * mensagem (SUCCESS); qualquer outro desfecho deixa a SQS reentregar até a DLQ
+ * (ADR-0007). REJECTED = 400/404 do Spring: reentregue como os demais, mas
+ * logado à parte. Nunca decide o significado financeiro do evento — isso é do Spring.
  */
 export type SpringCallOutcome =
-  | { kind: "SUCCESS"; result: string }
-  | { kind: "PERMANENT_FAILURE"; status: number }
+  | { kind: "SUCCESS"; result: PaymentEventResult }
+  | { kind: "REJECTED"; status: number }
   | { kind: "RETRYABLE_FAILURE"; status?: number; reason: string };
 
 /**
@@ -18,6 +22,15 @@ export type SpringCallOutcome =
  * no meio de uma chamada de rede que talvez nem retorne.
  */
 const REQUEST_TIMEOUT_MS = 8_000;
+
+/** 2xx só vale com o contrato de PaymentEventResponse: mesmo paymentId e um result conhecido. */
+async function readAppliedResult(response: Response, paymentId: string): Promise<SpringCallOutcome> {
+  const payload = (await response.json().catch(() => null)) as { paymentId?: unknown; result?: unknown } | null;
+  if (payload?.paymentId === paymentId && typeof payload.result === "string" && VALID_RESULTS.includes(payload.result)) {
+    return { kind: "SUCCESS", result: payload.result as PaymentEventResult };
+  }
+  return { kind: "RETRYABLE_FAILURE", status: response.status, reason: "invalid_response" };
+}
 
 export async function sendPaymentEvent(
   baseUrl: string,
@@ -33,7 +46,7 @@ export async function sendPaymentEvent(
   const timeoutHandle = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
-    const response = await fetch(`${baseUrl}/internal/payments/${paymentId}/events`, {
+    const response = await fetch(`${baseUrl}/internal/payments/${encodeURIComponent(paymentId)}/events`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -45,15 +58,14 @@ export async function sendPaymentEvent(
     });
 
     if (response.ok) {
-      const payload = (await response.json().catch(() => ({}))) as { result?: string };
-      return { kind: "SUCCESS", result: payload.result ?? "UNKNOWN" };
+      return await readAppliedResult(response, paymentId);
     }
 
-    // 400/404: erro permanente do lado do payload/evento — nenhum retry vai
-    // corrigir um paymentId inexistente ou um payload inválido (ver matriz
-    // de retry aprovada).
+    // 400/404 não são descartados (ADR-0007): 404 pode ser corrida com a gravação do
+    // Payment ou pagamento órfão; 400 indica bug de normalização. Ambos pedem reentrega
+    // limitada e DLQ, não perda silenciosa de um evento financeiro.
     if (response.status === 400 || response.status === 404) {
-      return { kind: "PERMANENT_FAILURE", status: response.status };
+      return { kind: "REJECTED", status: response.status };
     }
 
     // 401: a única causa realmente transitória possível é a latência de
