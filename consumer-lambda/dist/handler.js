@@ -4,27 +4,14 @@ exports.handler = void 0;
 const springClient_1 = require("./springClient");
 const eventValidator_1 = require("./eventValidator");
 /**
- * Batch size da fila é 1 (ver ADR-0006) — este loop sempre processa
- * exatamente um registro, mas percorre o array por segurança, sem assumir
- * a configuração da fila como invariante rígida deste código.
+ * Batch size da fila é 1 (ADR-0006): o loop percorre o array por segurança, mas qualquer
+ * falha relança. O runtime devolve a mensagem à fila após o visibility timeout e, esgotado
+ * maxReceiveCount, ela vai para a DLQ. Não há resposta parcial de batch — só seria
+ * necessária se o batch size aumentasse.
  *
- * Lançar (throw) faz o runtime da Lambda tratar a mensagem como não
- * processada — ela volta para a fila após o visibility timeout, sem
- * nenhuma chamada manual de delete/nack necessária (SQS event source
- * mapping padrão, sem partial batch response — desnecessário com batch
- * size 1).
- *
- * JSON malformado e contrato inválido (ver eventValidator.ts) TAMBÉM
- * relançam, mesmo sabendo que o retry vai falhar de forma idêntica em
- * toda tentativa: a alternativa (continue/engolir) removeria a mensagem
- * da fila sem nenhum rastro durável — diferente de 400/404, que já ficam
- * registrados nos logs do Spring antes de serem descartados aqui. Deixar
- * essas mensagens seguirem o mesmo caminho de retry limitado (maxReceiveCount)
- * até a DLQ é o que garante que um bug de normalização na Webhook Lambda,
- * ou uma mensagem corrompida, fique visível para investigação em vez de
- * desaparecer silenciosamente. O custo é só um atraso de alguns minutos
- * até a DLQ — aceitável no volume deste projeto, e mais simples do que
- * construir um caminho separado para pular direto para a DLQ.
+ * Nenhum evento é descartado por erro: JSON malformado, contrato inválido, HTTP 400/404 do
+ * Spring (ADR-0007), 2xx fora do contrato e falhas transitórias relançam, para a DLQ
+ * preservar o evento financeiro. Só um 2xx válido do Spring conclui a mensagem.
  */
 const handler = async (event) => {
     const springBaseUrl = process.env.SPRING_BASE_URL;
@@ -53,12 +40,15 @@ const handler = async (event) => {
         const { paymentId, ...body } = parsed;
         const outcome = await (0, springClient_1.sendPaymentEvent)(springBaseUrl, paymentId, body, hmacSecret);
         if (outcome.kind === "SUCCESS") {
-            console.info(`CONSUMER_EVENT_APPLIED paymentId=${paymentId} providerEventId=${parsed.providerEventId} result=${outcome.result}`);
+            // ANOMALY: pagamento confirmado numa tentativa já encerrada; o Spring marca reviewRequired,
+            // aqui só garantimos um log em WARN que permita alarme.
+            const log = outcome.result === "ANOMALY" ? console.warn : console.info;
+            log(`CONSUMER_EVENT_APPLIED paymentId=${paymentId} providerEventId=${parsed.providerEventId} result=${outcome.result}`);
             continue;
         }
-        if (outcome.kind === "PERMANENT_FAILURE") {
-            console.error(`CONSUMER_EVENT_PERMANENT_FAILURE paymentId=${paymentId} providerEventId=${parsed.providerEventId} status=${outcome.status}`);
-            continue; // não relança — reentrega não resolveria um 400/404 (ver matriz de retry aprovada); já registrado nos logs do Spring
+        if (outcome.kind === "REJECTED") {
+            console.error(`CONSUMER_EVENT_REJECTED paymentId=${paymentId} providerEventId=${parsed.providerEventId} status=${outcome.status}`);
+            throw new Error(`Evento ${parsed.providerEventId} rejeitado pelo Spring (HTTP ${outcome.status}) — reentrega via SQS até a DLQ`);
         }
         if (outcome.reason === "hmac_rejected") {
             // Retryable por decisão do contrato aprovado (ver springClient.ts):

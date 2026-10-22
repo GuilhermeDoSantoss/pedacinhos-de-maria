@@ -31,3 +31,6 @@ build/
 
 ### VS Code ###
 .vscode/
+
+# AWS SAM - build local
+.aws-sam/
