@@ -6,7 +6,7 @@ const SECRET = "consumer-spring-secret";
 
 function mockFetchOnce(response: Partial<Response> & { ok: boolean; status: number }) {
   (global.fetch as jest.Mock).mockResolvedValueOnce({
-    json: async () => ({ result: "APPLIED" }),
+    json: async () => ({ paymentId: PAYMENT_ID, result: "APPLIED" }),
     ...response,
   });
 }
@@ -17,11 +17,73 @@ describe("sendPaymentEvent", () => {
   });
 
   it("retorna SUCCESS e o result do corpo quando o Spring responde 2xx", async () => {
-    mockFetchOnce({ ok: true, status: 200, json: async () => ({ result: "APPLIED" }) } as Response);
+    mockFetchOnce({ ok: true, status: 200 } as Response);
 
     const outcome = await sendPaymentEvent(BASE_URL, PAYMENT_ID, { eventType: "PAYMENT_APPROVED" }, SECRET);
 
     expect(outcome).toEqual({ kind: "SUCCESS", result: "APPLIED" });
+  });
+
+  it.each(["APPLIED", "DUPLICATE", "IGNORED_OUT_OF_ORDER", "ANOMALY"])(
+    "aceita o result %s do contrato do Spring",
+    async (result) => {
+      mockFetchOnce({ ok: true, status: 200, json: async () => ({ paymentId: PAYMENT_ID, result }) } as Response);
+
+      const outcome = await sendPaymentEvent(BASE_URL, PAYMENT_ID, {}, SECRET);
+
+      expect(outcome).toEqual({ kind: "SUCCESS", result });
+    }
+  );
+
+  it.each([
+    ["result desconhecido", { paymentId: PAYMENT_ID, result: "ALGO_NOVO" }],
+    ["sem result", { paymentId: PAYMENT_ID }],
+    ["sem paymentId", { result: "APPLIED" }],
+    ["paymentId de outro pagamento", { paymentId: "outro-pagamento", result: "APPLIED" }],
+    ["corpo que não é objeto", "APPLIED"],
+    ["corpo nulo", null],
+  ])("2xx com contrato inválido (%s) é RETRYABLE invalid_response, nunca SUCCESS", async (_label, body) => {
+    mockFetchOnce({ ok: true, status: 200, json: async () => body } as Response);
+
+    const outcome = await sendPaymentEvent(BASE_URL, PAYMENT_ID, {}, SECRET);
+
+    expect(outcome).toEqual({ kind: "RETRYABLE_FAILURE", status: 200, reason: "invalid_response" });
+  });
+
+  it("2xx com corpo não-JSON é RETRYABLE invalid_response", async () => {
+    mockFetchOnce({
+      ok: true,
+      status: 200,
+      json: () => Promise.reject(new SyntaxError("não é JSON")),
+    } as unknown as Response);
+
+    const outcome = await sendPaymentEvent(BASE_URL, PAYMENT_ID, {}, SECRET);
+
+    expect(outcome).toEqual({ kind: "RETRYABLE_FAILURE", status: 200, reason: "invalid_response" });
+  });
+
+  it("codifica o paymentId no caminho em vez de deixá-lo alterar a URL", async () => {
+    mockFetchOnce({ ok: true, status: 200 } as Response);
+
+    await sendPaymentEvent(BASE_URL, "a/b?c", {}, SECRET);
+
+    expect((global.fetch as jest.Mock).mock.calls[0][0]).toBe(`${BASE_URL}/internal/payments/a%2Fb%3Fc/events`);
+  });
+
+  it("envia o AbortSignal usado para o timeout", async () => {
+    mockFetchOnce({ ok: true, status: 200 } as Response);
+
+    await sendPaymentEvent(BASE_URL, PAYMENT_ID, {}, SECRET);
+
+    expect((global.fetch as jest.Mock).mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("timeout (AbortError) é RETRYABLE com o nome do erro como reason", async () => {
+    (global.fetch as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("aborted"), { name: "AbortError" }));
+
+    const outcome = await sendPaymentEvent(BASE_URL, PAYMENT_ID, {}, SECRET);
+
+    expect(outcome).toEqual({ kind: "RETRYABLE_FAILURE", reason: "AbortError" });
   });
 
   it("chama a URL e os headers corretos", async () => {
@@ -42,12 +104,12 @@ describe("sendPaymentEvent", () => {
     );
   });
 
-  it.each([400, 404])("retorna PERMANENT_FAILURE para status %i", async (status) => {
+  it.each([400, 404])("retorna REJECTED para status %i", async (status) => {
     mockFetchOnce({ ok: false, status } as Response);
 
     const outcome = await sendPaymentEvent(BASE_URL, PAYMENT_ID, {}, SECRET);
 
-    expect(outcome).toEqual({ kind: "PERMANENT_FAILURE", status });
+    expect(outcome).toEqual({ kind: "REJECTED", status });
   });
 
   it("retorna RETRYABLE_FAILURE com reason hmac_rejected para 401", async () => {
