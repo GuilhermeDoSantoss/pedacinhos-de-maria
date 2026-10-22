@@ -60,10 +60,53 @@ describe("consumer handler", () => {
     );
   });
 
-  it("não lança quando a falha é permanente (400/404) — mensagem é dada como concluída", async () => {
-    (sendPaymentEvent as jest.Mock).mockResolvedValueOnce({ kind: "PERMANENT_FAILURE", status: 404 });
+  it.each([400, 404])("lança quando o Spring rejeita com %i — evento não é descartado, segue até a DLQ", async (status) => {
+    (sendPaymentEvent as jest.Mock).mockResolvedValueOnce({ kind: "REJECTED", status });
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+
+    await expect(handler(buildSqsEvent(baseEventBody), {} as never, {} as never)).rejects.toThrow();
+
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("CONSUMER_EVENT_REJECTED"));
+    errorSpy.mockRestore();
+  });
+
+  it.each(["DUPLICATE", "IGNORED_OUT_OF_ORDER"])("não lança para o result %s — idempotência é sucesso", async (result) => {
+    (sendPaymentEvent as jest.Mock).mockResolvedValueOnce({ kind: "SUCCESS", result });
 
     await expect(handler(buildSqsEvent(baseEventBody), {} as never, {} as never)).resolves.not.toThrow();
+  });
+
+  it("não lança para ANOMALY, mas registra WARN para permitir alarme", async () => {
+    (sendPaymentEvent as jest.Mock).mockResolvedValueOnce({ kind: "SUCCESS", result: "ANOMALY" });
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+
+    await expect(handler(buildSqsEvent(baseEventBody), {} as never, {} as never)).resolves.not.toThrow();
+
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("result=ANOMALY"));
+    warnSpy.mockRestore();
+  });
+
+  it("lança quando o Spring responde 2xx fora do contrato (invalid_response) — reentrega idempotente", async () => {
+    (sendPaymentEvent as jest.Mock).mockResolvedValueOnce({
+      kind: "RETRYABLE_FAILURE",
+      status: 200,
+      reason: "invalid_response",
+    });
+
+    await expect(handler(buildSqsEvent(baseEventBody), {} as never, {} as never)).rejects.toThrow();
+  });
+
+  it("lança quando a chamada falha por timeout/conexão (sem status)", async () => {
+    (sendPaymentEvent as jest.Mock).mockResolvedValueOnce({ kind: "RETRYABLE_FAILURE", reason: "AbortError" });
+
+    await expect(handler(buildSqsEvent(baseEventBody), {} as never, {} as never)).rejects.toThrow();
+  });
+
+  it("lança e não chama sendPaymentEvent quando paymentId tem formato inseguro para URL", async () => {
+    const invalidEvent = buildSqsEvent({ ...baseEventBody, paymentId: "../../actuator/env?x=" });
+
+    await expect(handler(invalidEvent, {} as never, {} as never)).rejects.toThrow();
+    expect(sendPaymentEvent).not.toHaveBeenCalled();
   });
 
   it("lança quando a falha é transitória — permite retry via SQS", async () => {
