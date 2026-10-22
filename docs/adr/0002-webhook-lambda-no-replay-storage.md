@@ -1,17 +1,18 @@
 # ADR-0002 — Webhook Lambda sem armazenamento próprio de replay
 
 ## Contexto
-Um webhook pode ser reenviado pelo provider ou capturado e reenviado por um atacante. É preciso decidir onde a proteção contra replay vive.
-
-## Opções consideradas
-- **A.** Webhook Lambda com armazenamento próprio (ex.: DynamoDB) de `eventId`s já vistos.
-- **B.** Webhook Lambda sem estado próprio — valida só assinatura + timestamp; a deduplicação definitiva fica no domínio Spring, via `providerEventId` + `Payment.hasProcessedEvent()` (já implementado na Fase 1).
+O Mercado Pago pode reenviar notificações, e um atacante pode capturar e reenviar uma. A assinatura oficial (`x-signature: ts={ms},v1={hmac}`) cobre apenas o manifesto `id:{data.id da query};request-id:{x-request-id};ts:{ts};`. **O corpo não é assinado.**
 
 ## Decisão
-Opção B.
+- A Webhook valida a assinatura (HMAC-SHA256, comparação em tempo constante) e a janela do `ts` (padrão 300 s, ajustável por `WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS`). Sem DynamoDB nem estado próprio.
+- O `data.id` do corpo precisa ser igual ao `data.id` assinado da query; senão, 401.
+- Respostas ao provedor (que espera 200/201 em até 22 s e reenvia a cada 15 min): **200** quando publicou na SQS ou quando a notificação é legítima mas sem ação (outro tópico, status não terminal como `action_required`); **401** assinatura inválida ou adulteração; **400** corpo ilegível ou sem campos obrigatórios; **500** falha nossa (SQS ou configuração).
+- Status do corpo e `external_reference` são **dicas**. O Spring deve confirmar o estado consultando `GET /v1/orders/{id}` antes de marcar PAID (ver ADR-0003).
 
 ## Motivo
-O domínio já resolve corretamente o problema que a Opção A tentaria resolver de novo, em outra tecnologia, com outro estado a manter — um replay que passe da assinatura/timestamp ainda chega ao Spring e vira `DUPLICATE`, sem efeito financeiro nem de estado. Adicionar DynamoDB só para isso seria uma segunda fonte de verdade sobre "o que já foi processado", exatamente o tipo de duplicação de responsabilidade que o projeto evita deliberadamente (ver ADR-0003).
+Um replay que passe da assinatura ainda chega ao Spring e vira `DUPLICATE`, sem efeito. Uma segunda fonte de verdade para "o que já foi visto" não se justifica.
 
-## Consequência
-A Webhook Lambda fica mais fina, mais barata e mais simples de testar. Um replay bem-sucedido do ponto de vista de transporte ainda é inofensivo — o custo é, no máximo, uma mensagem SQS extra processada e descartada como `DUPLICATE`.
+## Riscos abertos
+- Se o provedor reenviar mantendo o `ts` original, um reenvio após 15 min cairia fora da janela de 300 s e seria rejeitado. Os logs registram `retry` (header `x-retry`) e o motivo da rejeição para confirmar isso na AWS real; a tolerância é configurável sem novo deploy de código.
+- A capitalização do `data.id` no manifesto segue o exemplo oficial da Orders API (como recebido). Confirmar com o botão "Simular" do painel.
+- **Não cadastrar a URL do webhook em produção antes de a Fase 6 confirmar o estado junto ao provedor.**

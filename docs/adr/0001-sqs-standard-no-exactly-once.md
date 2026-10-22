@@ -1,7 +1,5 @@
 # ADR-0001 — SQS Standard, não FIFO; sem assumir exactly-once
 
-**Status:** aceito (atualizado em 2026-10-22, Fase 5)
-
 ## Contexto
 O Mercado Pago notifica a Webhook Lambda, e o Spring (Render) pode estar dormindo ou reiniciando (cold start de 87–95 s). Entre as duas Lambdas fica uma fila que absorve essa indisponibilidade sem perder eventos de pagamento.
 
