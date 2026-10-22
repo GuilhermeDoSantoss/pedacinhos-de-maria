@@ -1,0 +1,186 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Pedacinhos de Maria - pipeline assincrono de eventos de pagamento (API Gateway HTTP API, Lambda Webhook, SQS + DLQ, Lambda Consumer)
+
+Parameters:
+  ProviderWebhookSecret:
+    Type: String
+    NoEcho: true
+    MinLength: 16
+    Description: Chave secreta do webhook do Mercado Pago (painel Suas integracoes > Webhooks). Nunca versionar.
+  ConsumerSpringHmacSecret:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+    Description: Segredo HMAC do salto Consumer -> Spring. Mesmo valor de app.internal.payment-events-hmac-secret no Render. Diferente do segredo do Mercado Pago (ADR-0004).
+  SpringBaseUrl:
+    Type: String
+    AllowedPattern: "^https://[^/]+$"
+    Description: URL base HTTPS do backend, sem barra final (ex. https://pedacinho-de-maria.onrender.com).
+  AlertEmail:
+    Type: String
+    Description: E-mail que recebe os alarmes (confirmar a assinatura SNS enviada apos o deploy).
+  WebhookTimestampToleranceSeconds:
+    Type: Number
+    Default: 300
+    MinValue: 60
+    Description: Janela de frescor do ts do x-signature (ADR-0002).
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [7, 14, 30]
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64]
+    MemorySize: 128
+    Timeout: 10
+
+Resources:
+  PaymentEventsDlq:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  PaymentEventsQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 60
+      MessageRetentionPeriod: 345600
+      DelaySeconds: 0
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt PaymentEventsDlq.Arn
+        maxReceiveCount: 5
+
+  WebhookApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 10
+        ThrottlingRateLimit: 5
+
+  WebhookFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: false
+        External: ["@aws-sdk/*"]
+        EntryPoints: [src/handler.ts]
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-webhook"
+      CodeUri: ../webhook-lambda/
+      Handler: handler.handler
+      Description: Valida a assinatura do Mercado Pago, normaliza e publica na SQS
+      Environment:
+        Variables:
+          PAYMENT_EVENTS_QUEUE_URL: !Ref PaymentEventsQueue
+          PROVIDER_WEBHOOK_SECRET: !Ref ProviderWebhookSecret
+          WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS: !Ref WebhookTimestampToleranceSeconds
+      Policies:
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt PaymentEventsQueue.QueueName
+      Events:
+        MercadoPagoWebhook:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WebhookApi
+            Path: /webhooks/mercadopago
+            Method: POST
+
+  ConsumerFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2022
+        Sourcemap: false
+        EntryPoints: [src/handler.ts]
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-consumer"
+      CodeUri: ../consumer-lambda/
+      Handler: handler.handler
+      Description: Entrega eventos da SQS ao endpoint interno do Spring com HMAC
+      Environment:
+        Variables:
+          SPRING_BASE_URL: !Ref SpringBaseUrl
+          CONSUMER_SPRING_HMAC_SECRET: !Ref ConsumerSpringHmacSecret
+      Events:
+        PaymentEvents:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt PaymentEventsQueue.Arn
+            BatchSize: 1
+            ScalingConfig:
+              MaximumConcurrency: 2
+
+  WebhookLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-webhook"
+      RetentionInDays: !Ref LogRetentionDays
+
+  ConsumerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-consumer"
+      RetentionInDays: !Ref LogRetentionDays
+
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+
+  AlertsSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  DlqNotEmptyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Ha evento de pagamento na DLQ. Investigar antes de qualquer redrive (ADR-0006).
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt PaymentEventsDlq.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  WebhookServerErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A API do webhook respondeu 5xx (falha ao publicar na SQS ou configuracao ausente).
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref WebhookApi
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+Outputs:
+  WebhookUrl:
+    Description: URL a cadastrar no painel do Mercado Pago (Webhooks > Order). So depois da Fase 6 em producao (ADR-0002).
+    Value: !Sub "https://${WebhookApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/webhooks/mercadopago"
+  PaymentEventsQueueUrl:
+    Value: !Ref PaymentEventsQueue
+  PaymentEventsDlqUrl:
+    Value: !Ref PaymentEventsDlq
