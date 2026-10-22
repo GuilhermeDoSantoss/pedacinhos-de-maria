@@ -1,13 +1,17 @@
 # ADR-0001 — SQS Standard, não FIFO; sem assumir exactly-once
 
+**Status:** aceito (atualizado em 2026-10-22, Fase 5)
+
 ## Contexto
-A Fase 2 precisa de uma fila entre a Webhook Lambda e a Consumer Lambda, absorvendo indisponibilidade temporária do Spring/Render sem perder eventos de pagamento.
+O Mercado Pago notifica a Webhook Lambda, e o Spring (Render) pode estar dormindo ou reiniciando (cold start de 87–95 s). Entre as duas Lambdas fica uma fila que absorve essa indisponibilidade sem perder eventos de pagamento.
 
 ## Decisão
-Usar **SQS Standard**, não FIFO, e desenhar todo o pipeline assumindo entrega *pelo menos uma vez*, nunca exactly-once.
+Usar **SQS Standard** (`PaymentEventsQueue`) com uma **DLQ** (`PaymentEventsDlq`), assumindo entrega *pelo menos uma vez* e sem ordem global. Configuração em `infra/template.yaml`: visibility timeout 60 s, `maxReceiveCount` 5, retenção de 4 dias na fila e de 14 dias na DLQ, criptografia gerenciada pela SQS.
 
 ## Motivo
-FIFO garantiria ordem e exactly-once dentro de um `MessageGroupId`, mas custaria throughput mais baixo e a complexidade de `MessageGroupId`/`MessageDeduplicationId` — sem benefício real aqui, porque o domínio (`Payment.apply()`, já implementado na Fase 1) **já tolera** fora de ordem (`IGNORED_OUT_OF_ORDER`) e duplicidade (`DUPLICATE`) por design. Pagar o custo de FIFO para resolver um problema que o domínio já resolve seria overengineering.
+FIFO custaria throughput e a complexidade de `MessageGroupId`/`MessageDeduplicationId` sem benefício real: o domínio (`Payment.apply()`) já tolera duplicidade (`DUPLICATE`) e fora de ordem (`IGNORED_OUT_OF_ORDER`).
 
-## Consequência
-Toda mensagem duplicada ou fora de ordem que chegar ao Spring é tratada corretamente pelo domínio, não pela infraestrutura de mensageria. Isso mantém a garantia de correção financeira em um único lugar (Java), nunca dependente do comportamento de entrega do SQS.
+## Consequências
+- A idempotência vive no Spring. A Webhook gera um `providerEventId` determinístico (`{orderId}:{eventType}`), então reenvios do provedor e reentregas da SQS colapsam em `DUPLICATE`.
+- A SQS nunca é a garantia de correção financeira; é só transporte e recuperação.
+- Mensagens que esgotam as tentativas ficam 14 dias na DLQ, com alarme (ADR-0006).
