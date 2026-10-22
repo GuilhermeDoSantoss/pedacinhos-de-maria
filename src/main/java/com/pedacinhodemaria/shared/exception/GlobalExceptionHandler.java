@@ -64,11 +64,10 @@ public class GlobalExceptionHandler {
      * um erro do formato da requisição (culpa de quem enviou o payload),
      * nunca um problema do nosso lado. A diferença importa na prática para
      * o endpoint de eventos de pagamento (InternalPaymentEventController):
-     * a Consumer Lambda trata 5xx como transitório e reentrega via SQS —
-     * um 500 aqui geraria retries que nunca teriam sucesso (o payload
-     * malformado continua malformado em toda tentativa), até esgotar em
-     * DLQ sem necessidade. Com 400, a Consumer Lambda já classifica como
-     * falha permanente e não reentrega.
+     * a Consumer Lambda reentrega via SQS tanto 5xx quanto 400/404, até a
+     * DLQ (ADR-0007). O 400 continua sendo o status correto: descreve um
+     * problema do payload, não do servidor, e fica distinguível nos logs
+     * (CONSUMER_EVENT_REJECTED) de uma falha transitória.
      *
      * Não logamos o corpo da requisição (pode conter dado de negócio) — só
      * a causa mais específica do Jackson, que descreve o problema de
