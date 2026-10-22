@@ -75,6 +75,25 @@ describe("validateNormalizedPaymentEvent", () => {
     expect(() => validateNormalizedPaymentEvent(validEvent({ paymentId: "" }))).toThrow(InvalidEventContractError);
   });
 
+  it.each(["../../actuator/env", "a/b", "a?b=1", "a#b", "a b", "a.b", "a%2Fb", "x".repeat(65)])(
+    "rejeita paymentId com formato inseguro para URL: %s",
+    (paymentId) => {
+      expect(() => validateNormalizedPaymentEvent(validEvent({ paymentId }))).toThrow(InvalidEventContractError);
+    }
+  );
+
+  it("aceita paymentId no formato UUID gerado pelo CreatePaymentUseCase", () => {
+    expect(() =>
+      validateNormalizedPaymentEvent(validEvent({ paymentId: "5c1e9e2a-6b3e-4b9b-9c3a-1a2b3c4d5e6f" }))
+    ).not.toThrow();
+  });
+
+  it("não reproduz o paymentId inválido na mensagem de erro", () => {
+    expect(() => validateNormalizedPaymentEvent(validEvent({ paymentId: "../segredo?x=1" }))).toThrow(
+      expect.objectContaining({ message: expect.not.stringContaining("segredo") })
+    );
+  });
+
   it("rejeita eventType ausente", () => {
     const event = validEvent();
     delete event.eventType;
