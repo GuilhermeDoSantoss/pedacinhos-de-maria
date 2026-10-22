@@ -1,4 +1,3 @@
-// CAMINHO: src/main/java/com/pedacinhodemaria/modules/payment/gateway/PaymentGateway.java
 package com.pedacinhodemaria.modules.payment.gateway;
 
 /**
