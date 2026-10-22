@@ -1,76 +1,97 @@
-import { normalize, RawProviderPayload, UnsupportedPaymentStatusError, MissingRequiredFieldError } from "../src/eventNormalizer";
+import { normalize, MercadoPagoOrderNotification, MissingRequiredFieldError, OrderIdMismatchError } from "../src/eventNormalizer";
 
-function basePayload(overrides: Partial<RawProviderPayload> = {}): RawProviderPayload {
+const ORDER_ID = "ORD01M28P44G5FG8RJPM579EH56FV";
+const PAYMENT_ID = "5c1e9e2a-6b3e-4b9b-9c3a-1a2b3c4d5e6f";
+
+function notification(overrides: Record<string, unknown> = {}, data: Record<string, unknown> = {}): MercadoPagoOrderNotification {
   return {
-    event_id: "mp-evt-8f3a2b91",
-    external_reference: "5c1e9e2a-6b3e-4b9b-9c3a-1a2b3c4d5e6f",
-    order_code: "PM-7X2K9",
-    status: "approved",
-    occurred_at: "2026-09-23T14:32:10Z",
-    provider: "SANDBOX",
+    action: "order.processed",
+    type: "order",
+    date_created: "2026-09-11T16:52:02.736053815Z",
+    live_mode: false,
+    data: {
+      id: ORDER_ID,
+      external_reference: PAYMENT_ID,
+      status: "processed",
+      status_detail: "accredited",
+      transactions: { payments: [{ id: "PAY01M28P44GDSD4JYTSK5SYZT6BH" }] },
+      ...data,
+    },
     ...overrides,
-  };
+  } as MercadoPagoOrderNotification;
 }
 
 describe("normalize", () => {
-  it("normaliza um evento approved para PAYMENT_APPROVED", () => {
-    const result = normalize(basePayload());
-
-    expect(result).toEqual({
+  it("normaliza processed/accredited para PAYMENT_APPROVED com o payload mínimo", () => {
+    expect(normalize(notification(), ORDER_ID)).toEqual({
       schemaVersion: 1,
-      providerEventId: "mp-evt-8f3a2b91",
-      paymentId: "5c1e9e2a-6b3e-4b9b-9c3a-1a2b3c4d5e6f",
-      orderCode: "PM-7X2K9",
+      providerEventId: `${ORDER_ID}:PAYMENT_APPROVED`,
+      paymentId: PAYMENT_ID,
       eventType: "PAYMENT_APPROVED",
-      occurredAt: "2026-09-23T14:32:10Z",
-      provider: "SANDBOX",
-      payload: basePayload(),
+      occurredAt: "2026-09-11T16:52:02.736Z",
+      provider: "MERCADOPAGO",
+      payload: {
+        orderId: ORDER_ID,
+        action: "order.processed",
+        orderStatus: "processed",
+        orderStatusDetail: "accredited",
+        providerPaymentId: "PAY01M28P44GDSD4JYTSK5SYZT6BH",
+        liveMode: false,
+      },
     });
   });
 
   it.each([
-    ["failed", "PAYMENT_FAILED"],
-    ["expired", "PAYMENT_EXPIRED"],
-    ["cancelled", "PAYMENT_CANCELLED"],
-  ])("normaliza status %s para %s", (status, expectedType) => {
-    const result = normalize(basePayload({ status }));
-    expect(result.eventType).toBe(expectedType);
+    ["canceled", "expired", "PAYMENT_EXPIRED"],
+    ["failed", "expired", "PAYMENT_EXPIRED"],
+    ["expired", undefined, "PAYMENT_EXPIRED"],
+    ["canceled", "canceled_by_user", "PAYMENT_CANCELLED"],
+    ["cancelled", undefined, "PAYMENT_CANCELLED"],
+    ["failed", "rejected", "PAYMENT_FAILED"],
+  ])("normaliza %s/%s para %s", (status, detail, expected) => {
+    expect(normalize(notification({}, { status, status_detail: detail }), ORDER_ID)?.eventType).toBe(expected);
   });
 
-  it("lança UnsupportedPaymentStatusError para status desconhecido", () => {
-    expect(() => normalize(basePayload({ status: "pending_review" }))).toThrow(UnsupportedPaymentStatusError);
+  it.each([
+    ["action_required", "waiting_transfer"],
+    ["created", undefined],
+    ["processing", undefined],
+    ["processed", "partially_refunded"],
+    ["refunded", undefined],
+  ])("devolve null (não acionável) para %s/%s", (status, detail) => {
+    expect(normalize(notification({}, { status, status_detail: detail }), ORDER_ID)).toBeNull();
   });
 
-  it("nunca normaliza para PROVIDER_ACCEPTED — esse status não existe no mapeamento", () => {
-    // Documenta a decisão aprovada (Opção A do caso CREATED): mesmo que um
-    // provider hipotético mande algo como status "accepted", este contrato
-    // não o reconhece — precisaria ser adicionado explicitamente ao
-    // STATUS_TO_EVENT_TYPE se essa decisão mudar no futuro.
-    expect(() => normalize(basePayload({ status: "accepted" }))).toThrow(UnsupportedPaymentStatusError);
+  it("devolve null para tópicos que não são order", () => {
+    expect(normalize(notification({ type: "payment" }), ORDER_ID)).toBeNull();
   });
 
-  it("lança MissingRequiredFieldError quando event_id está ausente", () => {
-    const invalid = basePayload();
-    // @ts-expect-error — simula payload malformado vindo de fora
-    delete invalid.event_id;
-
-    expect(() => normalize(invalid)).toThrow(MissingRequiredFieldError);
+  it("gera o mesmo providerEventId para reenvios do mesmo estado terminal", () => {
+    const first = normalize(notification({ action: "order.processed" }), ORDER_ID);
+    const resend = normalize(notification({ action: "order.updated" }), ORDER_ID);
+    expect(first?.providerEventId).toBe(resend?.providerEventId);
   });
 
-  it("lança MissingRequiredFieldError quando external_reference está ausente", () => {
-    const invalid = basePayload();
-    // @ts-expect-error — simula payload malformado vindo de fora
-    delete invalid.external_reference;
-
-    expect(() => normalize(invalid)).toThrow(MissingRequiredFieldError);
+  it("lança OrderIdMismatchError quando o data.id do corpo difere do assinado", () => {
+    expect(() => normalize(notification(), "ORD01OUTRA")).toThrow(OrderIdMismatchError);
   });
 
-  it("orderCode é opcional — normaliza mesmo sem ele", () => {
-    const invalid = basePayload();
-    delete invalid.order_code;
+  it.each(["id", "external_reference", "status"])("lança MissingRequiredFieldError sem data.%s", (field) => {
+    expect(() => normalize(notification({}, { [field]: undefined }), ORDER_ID)).toThrow(MissingRequiredFieldError);
+  });
 
-    const result = normalize(invalid);
+  it.each([["action"], ["date_created"]])("lança MissingRequiredFieldError sem %s", (field) => {
+    expect(() => normalize(notification({ [field]: undefined }), ORDER_ID)).toThrow(MissingRequiredFieldError);
+  });
 
-    expect(result.orderCode).toBeUndefined();
+  it("lança MissingRequiredFieldError para date_created inválida", () => {
+    expect(() => normalize(notification({ date_created: "não é data" }), ORDER_ID)).toThrow(MissingRequiredFieldError);
+  });
+
+  it("não copia o corpo bruto da notificação para o payload", () => {
+    const payload = normalize(notification({ user_id: "123", extra: "x" }, { items: [{ title: "x" }] }), ORDER_ID)?.payload;
+    expect(Object.keys(payload ?? {}).sort()).toEqual(
+      ["action", "liveMode", "orderId", "orderStatus", "orderStatusDetail", "providerPaymentId"]
+    );
   });
 });
