@@ -9,6 +9,7 @@ import com.pedacinhodemaria.shared.exception.OrderNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -31,9 +32,14 @@ public class OrderQueryService {
         return orderMapper.toResponse(order);
     }
 
-    /** Usado pelo Kitchen Dashboard ao carregar/recarregar — devolve timerState já calculado. */
+    /**
+     * Usado pelo Kitchen Dashboard ao carregar/recarregar — devolve timerState já calculado.
+     * A ordem é a de chegada à cozinha (timerBase), não a de criação: um pedido online pago
+     * depois não passa na frente dos que já estavam na fila.
+     */
     public List<OrderResponse> getActiveOrders() {
-        return orderRepository.findByStatusInOrderByCreatedAtAsc(OrderStatus.kitchenBoardStates()).stream()
+        return orderRepository.findByStatusIn(OrderStatus.kitchenBoardStates()).stream()
+                .sorted(Comparator.comparing(Order::timerBase))
                 .map(orderMapper::toResponse)
                 .toList();
     }
