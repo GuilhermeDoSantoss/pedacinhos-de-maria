@@ -5,6 +5,7 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.pedacinhodemaria.modules.order.domain.OrderStatus;
 import com.pedacinhodemaria.modules.order.domain.OrderType;
 import com.pedacinhodemaria.modules.order.domain.PaymentMethod;
+import com.pedacinhodemaria.modules.order.domain.PaymentMode;
 import com.pedacinhodemaria.modules.order.domain.TimerState;
 import com.pedacinhodemaria.modules.order.dto.CreateOrderRequest;
 import com.pedacinhodemaria.modules.order.dto.OrderResponse;
@@ -13,6 +14,7 @@ import com.pedacinhodemaria.modules.order.service.OrderQueryService;
 import com.pedacinhodemaria.modules.order.service.PickupTimePolicy;
 import com.pedacinhodemaria.modules.order.service.SendOrderReadyWhatsAppMessageUseCase;
 import com.pedacinhodemaria.shared.exception.GlobalExceptionHandler;
+import com.pedacinhodemaria.shared.exception.InvalidPaymentModeException;
 import com.pedacinhodemaria.shared.exception.InvalidPhoneNumberException;
 import com.pedacinhodemaria.shared.exception.OrderNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,6 +30,7 @@ import java.time.LocalTime;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
@@ -67,8 +70,13 @@ class OrderControllerTest {
     private OrderResponse sampleResponse() {
         return new OrderResponse("PM-ABCDE", "Maria Silva", "Feijoada", new BigDecimal("28.90"), 30,
                 "Arroz", BigDecimal.ZERO, List.of(), List.of(), new BigDecimal("28.90"),
-                LocalTime.of(19, 30), OrderType.DINE_IN, null, PaymentMethod.PIX, null, null,
-                OrderStatus.RECEIVED, TimerState.GREEN, java.time.Instant.now());
+                LocalTime.of(19, 30), OrderType.DINE_IN, null, PaymentMethod.PIX, PaymentMode.AT_COUNTER, null, null,
+                OrderStatus.RECEIVED, TimerState.GREEN, java.time.Instant.now(), null);
+    }
+
+    private CreateOrderRequest requestWith(PaymentMethod method, PaymentMode mode) {
+        return new CreateOrderRequest("Maria Silva", "meal-1", "side-1", null, null,
+                LocalTime.of(19, 30), OrderType.DINE_IN, null, method, null, null, mode);
     }
 
     @Test
@@ -113,6 +121,38 @@ class OrderControllerTest {
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("O telefone é obrigatório para pedidos para viagem."));
+    }
+
+    @Test
+    void createOrderAcceptsOnlinePaymentModeWithPix() throws Exception {
+        when(createOrderUseCase.execute(any())).thenReturn(sampleResponse());
+
+        mockMvc.perform(post("/api/v1/orders")
+                        .contentType("application/json")
+                        .content(objectMapper.writeValueAsString(requestWith(PaymentMethod.PIX, PaymentMode.ONLINE))))
+                .andExpect(status().isCreated());
+
+        verify(createOrderUseCase).execute(argThat(request -> request.paymentMode() == PaymentMode.ONLINE));
+    }
+
+    @Test
+    void createOrderReturns400WhenOnlineModeIsNotPix() throws Exception {
+        when(createOrderUseCase.execute(any())).thenThrow(new InvalidPaymentModeException("O pagamento online só aceita PIX"));
+
+        mockMvc.perform(post("/api/v1/orders")
+                        .contentType("application/json")
+                        .content(objectMapper.writeValueAsString(requestWith(PaymentMethod.CASH, PaymentMode.ONLINE))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("O pagamento online só aceita PIX"));
+    }
+
+    @Test
+    void createOrderReturns400WhenPaymentModeIsUnknown() throws Exception {
+        String body = objectMapper.writeValueAsString(requestWith(PaymentMethod.PIX, PaymentMode.ONLINE))
+                .replace("\"ONLINE\"", "\"TELEPATIA\"");
+
+        mockMvc.perform(post("/api/v1/orders").contentType("application/json").content(body))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
