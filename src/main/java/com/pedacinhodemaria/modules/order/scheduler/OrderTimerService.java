@@ -24,10 +24,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * atrasados até a página recarregar e recalcular do zero.
  *
  * Mecanismo: varre pedidos ativos (RECEIVED/PREPARING) a cada 15s, calcula o
- * TimerState de cada um (ver TimerCalculator) e só publica um evento
- * WebSocket quando o estado muda em relação à última varredura — evita
- * inundar o dashboard com um evento a cada 15s para pedidos que continuam
- * verdes, e mantém o tráfego de rede proporcional a mudanças reais.
+ * TimerState de cada um (ver TimerCalculator) a partir de Order.timerBase() e
+ * só publica um evento WebSocket quando o estado muda em relação à última
+ * varredura — evita inundar o dashboard com um evento a cada 15s para pedidos
+ * que continuam verdes, e mantém o tráfego de rede proporcional a mudanças
+ * reais. Pedidos PENDING_PAYMENT não são varridos: o timer só começa quando o
+ * pagamento é confirmado.
  *
  * O cache em memória (`lastKnownState`) é aceitável para uma única instância
  * de backend. Se este projeto crescer para múltiplas instâncias atrás de um
@@ -58,12 +60,12 @@ public class OrderTimerService {
         lastKnownState.keySet().retainAll(activeOrderIds);
 
         for (Order order : activeOrders) {
-            TimerState currentState = TimerCalculator.calculate(order.getCreatedAt(), order.getMealPrepTimeMinutes());
+            TimerState currentState = TimerCalculator.calculate(order.timerBase(), order.getMealPrepTimeMinutes());
             TimerState previousState = lastKnownState.get(order.getId());
 
             if (currentState != previousState) {
                 lastKnownState.put(order.getId(), currentState);
-                long elapsed = TimerCalculator.elapsedMinutes(order.getCreatedAt());
+                long elapsed = TimerCalculator.elapsedMinutes(order.timerBase());
 
                 if (currentState == TimerState.RED && previousState != TimerState.RED) {
                     log.warn("Pedido {} ultrapassou o tempo estimado de preparo ({} min)",
