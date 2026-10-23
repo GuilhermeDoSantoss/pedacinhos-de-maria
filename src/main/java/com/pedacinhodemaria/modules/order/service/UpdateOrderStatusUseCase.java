@@ -38,6 +38,11 @@ public class UpdateOrderStatusUseCase {
      * orderCode. Usar o id aqui exigiria vazar um detalhe de implementação
      * do banco para o frontend só para permitir esta chamada.
      *
+     * Pedido PENDING_PAYMENT não pode ser movido por aqui: só a confirmação do
+     * pagamento o libera para a cozinha. Sem esta guarda, a transição permitida
+     * pelo domínio (PENDING_PAYMENT → RECEIVED) deixaria a equipe liberar um
+     * pedido não pago, sem confirmedAt e sem que o quadro o receba.
+     *
      * @throws OrderNotFoundException se o orderCode não corresponder a nenhum pedido
      * @throws InvalidOrderStateException se a transição não for permitida pela máquina de estados
      */
@@ -45,7 +50,7 @@ public class UpdateOrderStatusUseCase {
         Order order = orderRepository.findByOrderCode(orderCode)
                 .orElseThrow(() -> new OrderNotFoundException(orderCode));
 
-        if (!order.getStatus().canTransitionTo(newStatus)) {
+        if (order.getStatus() == OrderStatus.PENDING_PAYMENT || !order.getStatus().canTransitionTo(newStatus)) {
             throw new InvalidOrderStateException(order.getStatus(), newStatus);
         }
 
