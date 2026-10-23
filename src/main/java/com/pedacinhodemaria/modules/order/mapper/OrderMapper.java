@@ -14,7 +14,9 @@ import org.mapstruct.Mapping;
  * `timerState` não existe como campo em Order — é derivado aqui, no momento
  * exato em que a entidade vira resposta HTTP. MapStruct permite expressões
  * Java arbitrárias via `expression`, então a chamada ao TimerCalculator entra
- * dentro do mapeamento gerado sem precisar de um passo manual depois.
+ * dentro do mapeamento gerado sem precisar de um passo manual depois. A base
+ * do cálculo é order.timerBase(): confirmedAt para pedido online já pago,
+ * createdAt nos demais.
  *
  * `imports = TimerCalculator.class` é necessário porque TimerCalculator está
  * em outro pacote (modules.order.domain) — o import dele nesta INTERFACE não
@@ -30,7 +32,7 @@ import org.mapstruct.Mapping;
 public interface OrderMapper {
 
     @Mapping(target = "timerState",
-            expression = "java(TimerCalculator.calculate(order.getCreatedAt(), order.getMealPrepTimeMinutes()))")
+            expression = "java(TimerCalculator.calculate(order.timerBase(), order.getMealPrepTimeMinutes()))")
     @Mapping(target = "phoneNumber", source = "phoneNumber")
     OrderResponse toResponse(Order order);
 
