@@ -2,6 +2,7 @@ package com.pedacinhodemaria.modules.order.dto;
 
 import com.pedacinhodemaria.modules.order.domain.OrderType;
 import com.pedacinhodemaria.modules.order.domain.PaymentMethod;
+import com.pedacinhodemaria.modules.order.domain.PaymentMode;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -63,6 +64,18 @@ public record CreateOrderRequest(
         String observation,
 
         @Schema(description = "Telefone do cliente para pedidos para viagem; aceito no formato (21) 99999-9999 ou 21999999999", example = "21999999999")
-        String phoneNumber
+        String phoneNumber,
+
+        @Schema(description = "Onde o cliente paga; ausente equivale a AT_COUNTER. ONLINE exige paymentMethod PIX.", example = "AT_COUNTER")
+        PaymentMode paymentMode
 ) {
+
+    /** Compatível com chamadores anteriores ao paymentMode: ausente equivale a AT_COUNTER. */
+    public CreateOrderRequest(String customerName, String mealId, String sideDishId, List<String> extraIds,
+                              List<String> drinkIds, LocalTime pickupTime, OrderType orderType,
+                              Boolean needsDisposableCutlery, PaymentMethod paymentMethod, String observation,
+                              String phoneNumber) {
+        this(customerName, mealId, sideDishId, extraIds, drinkIds, pickupTime, orderType,
+                needsDisposableCutlery, paymentMethod, observation, phoneNumber, null);
+    }
 }
