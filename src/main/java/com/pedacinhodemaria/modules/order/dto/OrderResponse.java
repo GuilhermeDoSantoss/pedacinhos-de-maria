@@ -3,6 +3,7 @@ package com.pedacinhodemaria.modules.order.dto;
 import com.pedacinhodemaria.modules.order.domain.OrderStatus;
 import com.pedacinhodemaria.modules.order.domain.OrderType;
 import com.pedacinhodemaria.modules.order.domain.PaymentMethod;
+import com.pedacinhodemaria.modules.order.domain.PaymentMode;
 import com.pedacinhodemaria.modules.order.domain.TimerState;
 
 import java.math.BigDecimal;
@@ -31,10 +32,12 @@ public record OrderResponse(
         OrderType orderType,
         Boolean needsDisposableCutlery,
         PaymentMethod paymentMethod,
+        PaymentMode paymentMode,
         String observation,
         String phoneNumber,
         OrderStatus status,
         TimerState timerState,
-        Instant createdAt
+        Instant createdAt,
+        Instant confirmedAt
 ) {
 }
