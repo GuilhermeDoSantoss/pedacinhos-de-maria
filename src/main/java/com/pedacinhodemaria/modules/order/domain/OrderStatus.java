@@ -12,9 +12,17 @@ import java.util.Set;
  * transição em algum ponto do código.
  *
  * Fluxo normal: RECEIVED → PREPARING → READY → DELIVERED
+ * Pedido online: PENDING_PAYMENT → RECEIVED só quando o pagamento é confirmado;
+ * enquanto pendente, fica fora do quadro da cozinha e do timer.
  * Cancelamento: permitido só enquanto o pedido ainda não foi entregue.
  */
 public enum OrderStatus {
+    PENDING_PAYMENT {
+        @Override
+        public Set<OrderStatus> allowedNextStates() {
+            return EnumSet.of(RECEIVED, CANCELLED);
+        }
+    },
     RECEIVED {
         @Override
         public Set<OrderStatus> allowedNextStates() {
