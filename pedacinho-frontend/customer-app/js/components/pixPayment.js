@@ -81,7 +81,10 @@ function renderCharge(container, order, payment, onPaid) {
 }
 
 function startCountdown(element, payment, onExpired) {
-    const deadline = Date.now() + (Date.parse(payment.expiresAt) - Date.parse(payment.createdAt));
+    // Prazo real de expiração do backend. O teto (agora + validade) evita mostrar tempo absurdo quando o
+    // relógio do aparelho está atrasado; o polling corrige qualquer diferença, pois o backend decide.
+    const validityMs = Date.parse(payment.expiresAt) - Date.parse(payment.createdAt);
+    const deadline = Math.min(Date.parse(payment.expiresAt), Date.now() + validityMs);
     const update = () => {
         const remainingSeconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
         element.textContent = `Você tem ${formatClock(remainingSeconds)} para pagar`;
