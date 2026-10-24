@@ -12,6 +12,14 @@ export class ApiRequestError extends Error {
     }
 }
 
+async function parseOrThrow(response) {
+    if (!response.ok) {
+        const apiError = await response.json().catch(() => ({ message: `Erro ${response.status}` }));
+        throw new ApiRequestError(apiError);
+    }
+    return response.json();
+}
+
 export async function fetchPickupTimePolicy() {
     const response = await fetch(`${CONFIG.API_BASE_URL}/orders/pickup-time-policy`);
     if (!response.ok) {
@@ -26,22 +34,22 @@ export async function createOrder(payload) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
     });
-
-    if (!response.ok) {
-        const apiError = await response.json();
-        throw new ApiRequestError(apiError);
-    }
-
-    return response.json();
+    return parseOrThrow(response);
 }
 
 export async function fetchOrder(orderCode) {
-    const response = await fetch(`${CONFIG.API_BASE_URL}/orders/${encodeURIComponent(orderCode)}`);
+    return parseOrThrow(await fetch(`${CONFIG.API_BASE_URL}/orders/${encodeURIComponent(orderCode)}`));
+}
 
-    if (!response.ok) {
-        const apiError = await response.json();
-        throw new ApiRequestError(apiError);
-    }
+/** Cria (ou devolve) a cobrança PIX do pedido online. O valor é sempre o do backend. */
+export async function createPayment(orderCode) {
+    const response = await fetch(`${CONFIG.API_BASE_URL}/orders/${encodeURIComponent(orderCode)}/payment`, {
+        method: 'POST',
+    });
+    return parseOrThrow(response);
+}
 
-    return response.json();
+/** Consulta o pagamento mais recente do pedido (polling); o backend também o reconcilia com o provedor. */
+export async function fetchPayment(orderCode) {
+    return parseOrThrow(await fetch(`${CONFIG.API_BASE_URL}/orders/${encodeURIComponent(orderCode)}/payment`));
 }
