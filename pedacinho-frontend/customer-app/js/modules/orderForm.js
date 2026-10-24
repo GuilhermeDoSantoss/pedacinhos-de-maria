@@ -1,9 +1,10 @@
 import { qs, qsa, show, hide, formatCurrency, createElement } from '../utils/domHelpers.js';
 import { validateCustomerName, validatePickupTime, validateObservation, validatePhoneNumber } from '../utils/validation.js';
-import { createOrder, ApiRequestError } from '../api/orderApi.js';
+import { createOrder, fetchOrder, fetchPayment, ApiRequestError } from '../api/orderApi.js';
 import { fetchSideDishes, fetchDrinks, fetchExtras } from '../api/menuApi.js';
 import { renderSideDishes, renderDrinks, renderExtras } from './menuRenderer.js';
 import { renderConfirmation } from './confirmationView.js';
+import { startPixPayment } from './pixPayment.js';
 
 /**
  * Estado do pedido em construção. `extras` e `drinks` são Map<id, objeto>
@@ -21,6 +22,7 @@ const draft = {
     phoneNumber: '',
     needsDisposableCutlery: null,
     paymentMethod: '',
+    paymentMode: '',
     observation: '',
 };
 
@@ -47,6 +49,9 @@ let extrasLoadPromise = null;
  * a lógica de uma única etapa toda vez que uma das duas mudar.
  */
 let currentStep = 'menu';
+
+const MAX_CONFIRMATION_CHECKS = 10;
+const CONFIRMATION_CHECK_INTERVAL_MS = 2_000;
 
 /**
  * A etapa `payment` tem duas visões: 'mode' (aplicativo × balcão) e
@@ -83,8 +88,7 @@ export function initOrderForm() {
     qs('#cutlery-continue').addEventListener('click', handleCutleryStep);
     qs('#cutlery-back').addEventListener('click', () => goToStep(draft.orderType === 'TAKEAWAY' ? 'phone' : 'order-type'));
 
-    // "Pagar no aplicativo" é um <button disabled> sem listener de propósito:
-    // o online só existe a partir da Fase 6 (PENDING_PAYMENT).
+    qs('#payment-mode-online').addEventListener('click', handleOnlineModeSelected);
     qs('#payment-mode-counter').addEventListener('click', handleCounterModeSelected);
     qs('#payment-continue').addEventListener('click', handlePaymentStep);
     qs('#payment-back').addEventListener('click', handlePaymentBack);
@@ -351,6 +355,13 @@ function showPaymentView(view) {
     }
 }
 
+/** PIX pelo aplicativo: a forma de pagamento já está definida, segue direto para as observações. */
+function handleOnlineModeSelected() {
+    draft.paymentMode = 'ONLINE';
+    draft.paymentMethod = 'PIX';
+    goToStep('notes');
+}
+
 function handleCounterModeSelected() {
     showPaymentView('counter');
     const target = qsa('input[name="payment-method"]').find((radio) => radio.checked)
@@ -369,6 +380,7 @@ function handlePaymentStep() {
     }
 
     // Só a intenção do cliente: o pagamento acontece no restaurante e nada é cobrado aqui.
+    draft.paymentMode = 'AT_COUNTER';
     draft.paymentMethod = selected.value;
     goToStep('notes');
 }
@@ -404,18 +416,56 @@ async function handleSubmit() {
             phoneNumber: draft.orderType === 'TAKEAWAY' ? draft.phoneNumber : null,
             needsDisposableCutlery: draft.needsDisposableCutlery,
             paymentMethod: draft.paymentMethod,
+            paymentMode: draft.paymentMode,
             observation: draft.observation || null,
         });
 
-        renderConfirmation(qs('#step-confirmation'), order);
-        goToStep('confirmation');
-        window.dispatchEvent(new CustomEvent('order-created', { detail: order }));
+        if (order.status === 'PENDING_PAYMENT') {
+            goToStep('pix');
+            startPixPayment(qs('#step-pix'), order, () => showConfirmationAfterPayment(order));
+        } else {
+            showConfirmation(order);
+        }
     } catch (err) {
         handleSubmitError(err);
     } finally {
         submitButton.disabled = false;
         submitButton.textContent = 'Fazer Pedido';
     }
+}
+
+function showConfirmation(order) {
+    renderConfirmation(qs('#step-confirmation'), order);
+    goToStep('confirmation');
+    window.dispatchEvent(new CustomEvent('order-created', { detail: order }));
+}
+
+/**
+ * Pagamento confirmado: a tela de confirmação só abre quando o pedido realmente saiu de PENDING_PAYMENT.
+ * Se ainda não saiu (ou a leitura falhou), consulta o pagamento, o que também libera o pedido no backend,
+ * e tenta de novo; esgotadas as tentativas, orienta o cliente a falar com o atendente.
+ */
+async function showConfirmationAfterPayment(order, checksLeft = MAX_CONFIRMATION_CHECKS) {
+    const current = await fetchOrder(order.orderCode).catch(() => null);
+    if (current && current.status !== 'PENDING_PAYMENT') {
+        showConfirmation(current);
+        return;
+    }
+    if (checksLeft === 0) {
+        showPaidButNotReleased(order);
+        return;
+    }
+    await fetchPayment(order.orderCode).catch(() => {});
+    setTimeout(() => showConfirmationAfterPayment(order, checksLeft - 1), CONFIRMATION_CHECK_INTERVAL_MS);
+}
+
+function showPaidButNotReleased(order) {
+    const box = qs('#step-pix');
+    box.innerHTML = '';
+    box.append(
+        createElement('h2', { className: 'step__title' }, ['Recebemos o seu pagamento']),
+        createElement('p', { className: 'step__subtitle' }, [`Avise o atendente do balcão e informe o pedido ${order.orderCode}.`]),
+    );
 }
 
 function handleSubmitError(err) {
@@ -456,5 +506,5 @@ function goToStep(stepName) {
     if (stepName === 'side-dish') handleSideDishStepEnter();
     if (stepName === 'extras') handleExtrasStepEnter();
     if (stepName === 'drinks') handleDrinksStepEnter();
-    if (stepName === 'payment') showPaymentView(draft.paymentMethod ? 'counter' : 'mode');
+    if (stepName === 'payment') showPaymentView(draft.paymentMode === 'AT_COUNTER' ? 'counter' : 'mode');
 }
