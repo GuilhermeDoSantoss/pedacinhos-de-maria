@@ -557,25 +557,9 @@ main {
     transition: border-color 0.15s ease, background 0.15s ease;
 }
 
-.payment-mode--counter {
-    border-color: var(--color-primary);
-    background: color-mix(in srgb, var(--color-primary) 8%, var(--color-surface));
-}
-
 .payment-mode:focus-visible {
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
-}
-
-/* Desabilitado sem depender de opacidade: o selo "Em breve" continua legível. */
-.payment-mode:disabled {
-    cursor: not-allowed;
-    background: color-mix(in srgb, var(--color-border) 30%, var(--color-surface));
-    color: var(--color-text-muted);
-}
-
-.payment-mode:disabled .payment-mode__icon {
-    filter: grayscale(1);
 }
 
 .payment-mode__icon {
@@ -598,19 +582,53 @@ main {
     font-size: 0.85rem;
 }
 
-.payment-mode__badge {
-    padding: 2px var(--space-sm);
-    border-radius: 999px;
-    background: var(--color-border);
-    color: var(--color-text);
-    font-size: 0.75rem;
-    font-weight: 600;
-    white-space: nowrap;
-}
-
 .payment-mode__chevron {
     color: var(--color-text-muted);
     font-size: 1.5rem;
+}
+
+/* ---------- PIX online ---------- */
+
+.pix__steps {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    margin: var(--space-md) 0;
+    padding-left: var(--space-lg);
+    font-size: 1.1rem;
+}
+
+.pix__code {
+    max-height: 7rem;
+    padding: var(--space-md);
+    border: 2px dashed var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    font-family: monospace;
+    font-size: 0.8rem;
+    overflow-y: auto;
+    word-break: break-all;
+    user-select: all;
+}
+
+.pix__copy {
+    width: 100%;
+    margin-top: var(--space-md);
+    padding: var(--space-md);
+    font-size: 1.25rem;
+}
+
+.pix__countdown {
+    margin-top: var(--space-md);
+    font-size: 1.25rem;
+    font-weight: 600;
+    text-align: center;
+}
+
+.pix__status {
+    margin: var(--space-xs) 0 var(--space-md);
+    color: var(--color-text-muted);
+    text-align: center;
 }
 
 /* ---------- Botões ---------- */
