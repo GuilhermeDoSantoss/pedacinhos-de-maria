@@ -1,0 +1,133 @@
+package com.pedacinhodemaria.modules.payment.service;
+
+import com.pedacinhodemaria.modules.payment.domain.Payment;
+import com.pedacinhodemaria.modules.payment.domain.PaymentEvent;
+import com.pedacinhodemaria.modules.payment.domain.PaymentEventType;
+import com.pedacinhodemaria.modules.payment.domain.PaymentStatus;
+import com.pedacinhodemaria.modules.payment.gateway.PaymentGateway;
+import com.pedacinhodemaria.modules.payment.gateway.PaymentGatewayStatus;
+import com.pedacinhodemaria.shared.exception.PaymentGatewayUnavailableException;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class PaymentReconciliationServiceTest {
+
+    @Mock private PaymentGateway paymentGateway;
+    @Mock private ProcessPaymentEventUseCase processPaymentEventUseCase;
+
+    @InjectMocks
+    private PaymentReconciliationService service;
+
+    private Payment payment(String paymentId, PaymentStatus status, Instant expiresAt) {
+        return Payment.builder().paymentId(paymentId).orderCode("PM-ONL01").status(status)
+                .providerTransactionId("ORD-" + paymentId).expiresAt(expiresAt).build();
+    }
+
+    private Payment pendingUntil(Instant expiresAt) {
+        return payment("p1", PaymentStatus.PENDING, expiresAt);
+    }
+
+    private void givenProviderState(Payment payment, PaymentEventType state) {
+        when(paymentGateway.fetchPayment(payment.getProviderTransactionId())).thenReturn(new PaymentGatewayStatus(
+                payment.getProviderTransactionId(), payment.getPaymentId(), BigDecimal.TEN, "BRL", state));
+    }
+
+    private PaymentEvent appliedEvent(String paymentId) {
+        ArgumentCaptor<PaymentEvent> event = ArgumentCaptor.forClass(PaymentEvent.class);
+        verify(processPaymentEventUseCase).execute(eq(paymentId), event.capture());
+        return event.getValue();
+    }
+
+    @Test
+    void aFinalProviderStateIsAppliedWithTheSameEventIdTheWebhookUses() {
+        Payment payment = pendingUntil(Instant.now().plus(3, ChronoUnit.MINUTES));
+        givenProviderState(payment, PaymentEventType.PAYMENT_APPROVED);
+
+        service.reconcile(payment);
+
+        PaymentEvent event = appliedEvent("p1");
+        assertThat(event.getProviderEventId()).isEqualTo("ORD-p1:PAYMENT_APPROVED");
+        assertThat(event.getType()).isEqualTo(PaymentEventType.PAYMENT_APPROVED);
+    }
+
+    @Test
+    void aPendingChargeInsideTheFiveMinuteWindowIsLeftAlone() {
+        Payment payment = pendingUntil(Instant.now().plus(3, ChronoUnit.MINUTES));
+        givenProviderState(payment, PaymentEventType.PROVIDER_ACCEPTED);
+
+        service.reconcile(payment);
+
+        verifyNoInteractions(processPaymentEventUseCase);
+    }
+
+    @Test
+    void aChargePastItsDeadlineThatTheProviderStillHoldsIsExpiredLocally() {
+        Payment payment = pendingUntil(Instant.now().minusSeconds(5));
+        givenProviderState(payment, PaymentEventType.PROVIDER_ACCEPTED);
+
+        service.reconcile(payment);
+
+        PaymentEvent event = appliedEvent("p1");
+        assertThat(event.getType()).isEqualTo(PaymentEventType.PAYMENT_EXPIRED);
+        assertThat(event.getProviderEventId()).isEqualTo("local-expiry:p1");
+    }
+
+    @Test
+    void thePaymentIsOnlyCheckedOncePerTenSeconds() {
+        Payment payment = pendingUntil(Instant.now().plus(3, ChronoUnit.MINUTES));
+        givenProviderState(payment, PaymentEventType.PROVIDER_ACCEPTED);
+
+        service.reconcile(payment);
+        service.reconcile(payment);
+
+        verify(paymentGateway, times(1)).fetchPayment("ORD-p1");
+    }
+
+    @Test
+    void differentPaymentsAreThrottledIndependently() {
+        Payment first = payment("p1", PaymentStatus.PENDING, Instant.now().plusSeconds(120));
+        Payment second = payment("p2", PaymentStatus.PENDING, Instant.now().plusSeconds(120));
+        givenProviderState(first, PaymentEventType.PROVIDER_ACCEPTED);
+        givenProviderState(second, PaymentEventType.PROVIDER_ACCEPTED);
+
+        service.reconcile(first);
+        service.reconcile(second);
+
+        verify(paymentGateway).fetchPayment("ORD-p1");
+        verify(paymentGateway).fetchPayment("ORD-p2");
+    }
+
+    @Test
+    void aFinishedPaymentIsNeverCheckedAgain() {
+        service.reconcile(payment("p1", PaymentStatus.PAID, null));
+
+        verifyNoInteractions(paymentGateway, processPaymentEventUseCase);
+    }
+
+    @Test
+    void providerOutageIsSwallowedBecauseReconciliationIsBestEffort() {
+        Payment payment = pendingUntil(Instant.now().plusSeconds(120));
+        when(paymentGateway.fetchPayment(any())).thenThrow(new PaymentGatewayUnavailableException("fora do ar"));
+
+        service.reconcile(payment);
+
+        verifyNoInteractions(processPaymentEventUseCase);
+    }
+}
