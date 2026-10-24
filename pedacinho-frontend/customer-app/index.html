@@ -176,25 +176,24 @@
         <!--
             Etapa 9: Forma de pagamento, em duas visões dentro da mesma etapa:
             1) onde pagar (aplicativo × balcão); 2) como pagar no balcão.
-            "Pagar no aplicativo" é só informativo e fica desabilitado até a
-            Fase 6 — não existe cobrança online nesta versão. Os radios
-            continuam com name="payment-method" e os mesmos valores que o
-            backend já aceita em POST /orders.
+            "Pagar agora com PIX" segue direto para as observações (o pedido nasce
+            aguardando pagamento e só vai à cozinha depois de pago); "Pagar no balcão"
+            abre a escolha da forma de pagamento. Os radios continuam com
+            name="payment-method" e os mesmos valores que o backend aceita em POST /orders.
         -->
         <section id="step-payment" class="step hidden">
             <div id="payment-mode-view">
                 <h2 class="step__title">Como deseja pagar?</h2>
                 <div class="payment-mode-options" role="group" aria-label="Onde deseja pagar">
-                    <button id="payment-mode-online" type="button" class="payment-mode" disabled aria-disabled="true">
+                    <button id="payment-mode-online" type="button" class="payment-mode">
                         <span class="payment-mode__icon" aria-hidden="true">📱</span>
                         <span class="payment-mode__text">
-                            <span class="payment-mode__title">Pagar no aplicativo</span>
-                            <span class="payment-mode__description">PIX, cartão de crédito ou débito</span>
-                            <span class="payment-mode__description">Disponível em breve.</span>
+                            <span class="payment-mode__title">Pagar agora com PIX</span>
+                            <span class="payment-mode__description">Copie o código e pague no app do seu banco</span>
                         </span>
-                        <span class="payment-mode__badge">Em breve</span>
+                        <span class="payment-mode__chevron" aria-hidden="true">›</span>
                     </button>
-                    <button id="payment-mode-counter" type="button" class="payment-mode payment-mode--counter">
+                    <button id="payment-mode-counter" type="button" class="payment-mode">
                         <span class="payment-mode__icon" aria-hidden="true">🏪</span>
                         <span class="payment-mode__text">
                             <span class="payment-mode__title">Pagar no balcão</span>
@@ -248,6 +247,9 @@
                 <button id="notes-submit" type="button" class="btn btn--primary">Fazer Pedido</button>
             </div>
         </section>
+
+        <!-- Etapa 10.5: PIX online (código Copia e Cola, contagem e espera da confirmação) -->
+        <section id="step-pix" class="step hidden"></section>
 
         <!-- Etapa 11: Confirmação -->
         <section id="step-confirmation" class="step hidden"></section>
