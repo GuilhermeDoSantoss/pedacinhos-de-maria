@@ -11,6 +11,20 @@ public interface PaymentGateway {
     PaymentGatewayResponse createPayment(PaymentGatewayRequest request);
 
     /**
+     * Consulta o estado atual da cobrança no provedor. É a fonte autoritativa: o corpo de um webhook ou
+     * um status vindo do navegador não é prova de pagamento, de expiração nem de cancelamento.
+     */
+    PaymentGatewayStatus fetchPayment(String providerTransactionId);
+
+    /**
+     * Pede o cancelamento de uma cobrança pendente e devolve o estado resultante, sempre confirmado por
+     * consulta: se ela já não podia ser cancelada (paga ou já encerrada), devolve o estado real. Lança
+     * PaymentGatewayException quando não é possível saber o estado; nesse caso a cobrança deve ser tratada
+     * como ainda pagável.
+     */
+    PaymentGatewayStatus cancelPayment(String providerTransactionId);
+
+    /**
      * Nome do provider que esta implementação representa (ex.: "SANDBOX",
      * "MERCADOPAGO") — usado por CreatePaymentUseCase para preencher
      * Payment.provider.
