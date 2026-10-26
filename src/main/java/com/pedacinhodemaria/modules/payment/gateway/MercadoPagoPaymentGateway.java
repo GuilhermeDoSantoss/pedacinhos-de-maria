@@ -1,5 +1,6 @@
 package com.pedacinhodemaria.modules.payment.gateway;
 
+import com.pedacinhodemaria.modules.payment.domain.PaymentEventType;
 import com.pedacinhodemaria.modules.payment.gateway.mercadopago.MercadoPagoOrderRequest;
 import com.pedacinhodemaria.modules.payment.gateway.mercadopago.MercadoPagoOrderResponse;
 import jakarta.annotation.PostConstruct;
@@ -14,10 +15,12 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.function.Supplier;
 
 /**
  * Adapter real de PaymentGateway para o Mercado Pago (Orders API).
@@ -50,10 +53,11 @@ public class MercadoPagoPaymentGateway implements PaymentGateway {
     private static final String ORDERS_PATH = "/v1/orders";
 
     /**
-     * Duração solicitada no request (24h, o padrão documentado para PIX). A
-     * expiração gravada no Payment vem da resposta do provider, não desta constante.
+     * Menor validade que o provedor aceita para PIX online (30 min). O prazo de 5 minutos do cliente é
+     * aplicado por CreatePaymentUseCase, e a cobrança é cancelada no provedor quando esse prazo vence
+     * (cancelPayment); esta validade só limita a vida da cobrança se o cancelamento falhar.
      */
-    private static final Duration REQUESTED_EXPIRATION = Duration.ofDays(1);
+    private static final Duration REQUESTED_EXPIRATION = Duration.ofMinutes(30);
 
     private final RestClient restClient;
     private final String accessToken;
@@ -83,34 +87,102 @@ public class MercadoPagoPaymentGateway implements PaymentGateway {
                 request.paymentId(), request.amount(), REQUESTED_EXPIRATION,
                 payer == null ? null : payer.email(), payer == null ? null : payer.firstName());
 
-        try {
-            MercadoPagoOrderResponse response = restClient.post()
-                    .uri(ORDERS_PATH)
-                    .header("Authorization", "Bearer " + accessToken)
-                    .header("X-Idempotency-Key", request.paymentId())
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(body)
-                    .retrieve()
-                    .body(MercadoPagoOrderResponse.class);
+        return toGatewayResponse(send(() -> restClient.post()
+                .uri(ORDERS_PATH)
+                .header("Authorization", "Bearer " + accessToken)
+                .header("X-Idempotency-Key", request.paymentId())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body)
+                .retrieve()
+                .body(MercadoPagoOrderResponse.class)));
+    }
 
-            return toGatewayResponse(response);
-        } catch (RestClientResponseException ex) {
-            throw translateHttpError(ex);
-        } catch (ResourceAccessException ex) {
-            // timeout, conexão recusada, DNS — nunca propaga a causa crua
-            // (pode conter detalhes de rede/infra) na mensagem da exceção.
-            log.warn("MERCADOPAGO_GATEWAY_UNAVAILABLE reason={}", ex.getClass().getSimpleName());
-            throw new PaymentGatewayUnavailableException("Mercado Pago indisponível no momento");
-        } catch (RestClientException ex) {
-            // 2xx com corpo que não pôde ser lido (ex.: não-JSON). Sem a causa
-            // na mensagem, que poderia reproduzir trechos do corpo.
-            throw invalidResponse("corpo ilegível");
+    @Override
+    public PaymentGatewayStatus fetchPayment(String providerTransactionId) {
+        return toGatewayStatus(send(() -> restClient.get()
+                .uri(ORDERS_PATH + "/{id}", providerTransactionId)
+                .header("Authorization", "Bearer " + accessToken)
+                .retrieve()
+                .body(MercadoPagoOrderResponse.class)));
+    }
+
+    /**
+     * POST /v1/orders/{id}/cancel só vale para order ainda pendente. Em 409 (já paga ou já encerrada) o
+     * estado real vem da consulta seguinte; o corpo da resposta de cancelamento nunca é usado como prova.
+     */
+    @Override
+    public PaymentGatewayStatus cancelPayment(String providerTransactionId) {
+        try {
+            send(() -> restClient.post()
+                    .uri(ORDERS_PATH + "/{id}/cancel", providerTransactionId)
+                    .header("Authorization", "Bearer " + accessToken)
+                    .header("X-Idempotency-Key", "cancel-" + providerTransactionId)
+                    .retrieve()
+                    .toBodilessEntity());
+        } catch (PaymentGatewayConflictException ex) {
+            log.info("MERCADOPAGO_CANCEL_NOT_APPLICABLE — consultando o estado real da order");
         }
+        return fetchPayment(providerTransactionId);
     }
 
     @Override
     public String providerName() {
         return "MERCADOPAGO";
+    }
+
+    /**
+     * Executa a chamada HTTP traduzindo as falhas para exceções do gateway, sem nunca propagar a causa
+     * crua (pode conter detalhes de rede/infra) nem trechos do corpo na mensagem.
+     */
+    private <T> T send(Supplier<T> call) {
+        try {
+            return call.get();
+        } catch (RestClientResponseException ex) {
+            throw translateHttpError(ex);
+        } catch (ResourceAccessException ex) {
+            // timeout, conexão recusada, DNS
+            log.warn("MERCADOPAGO_GATEWAY_UNAVAILABLE reason={}", ex.getClass().getSimpleName());
+            throw new PaymentGatewayUnavailableException("Mercado Pago indisponível no momento");
+        } catch (RestClientException ex) {
+            // 2xx com corpo que não pôde ser lido (ex.: não-JSON)
+            throw invalidResponse("corpo ilegível");
+        }
+    }
+
+    /**
+     * Estado da order segundo o provedor: processed+accredited é aprovado; expired (no status ou no
+     * detalhe), canceled e failed são finais; qualquer outro (ex.: action_required) é pendente. É o mesmo
+     * mapeamento da Webhook Lambda.
+     */
+    private PaymentGatewayStatus toGatewayStatus(MercadoPagoOrderResponse response) {
+        if (response == null || isBlank(response.id()) || isBlank(response.externalReference())
+                || isBlank(response.totalAmount())) {
+            throw invalidResponse("order sem id, external_reference ou total_amount");
+        }
+        BigDecimal amount;
+        try {
+            amount = new BigDecimal(response.totalAmount());
+        } catch (NumberFormatException ex) {
+            throw invalidResponse("total_amount ilegível");
+        }
+        return new PaymentGatewayStatus(response.id(), response.externalReference(), amount, response.currency(),
+                toState(response.status(), response.statusDetail()));
+    }
+
+    private static PaymentEventType toState(String status, String statusDetail) {
+        if ("processed".equals(status) && "accredited".equals(statusDetail)) {
+            return PaymentEventType.PAYMENT_APPROVED;
+        }
+        if ("expired".equals(status) || "expired".equals(statusDetail)) {
+            return PaymentEventType.PAYMENT_EXPIRED;
+        }
+        if ("canceled".equals(status) || "cancelled".equals(status)) {
+            return PaymentEventType.PAYMENT_CANCELLED;
+        }
+        if ("failed".equals(status)) {
+            return PaymentEventType.PAYMENT_FAILED;
+        }
+        return PaymentEventType.PROVIDER_ACCEPTED;
     }
 
     /**
