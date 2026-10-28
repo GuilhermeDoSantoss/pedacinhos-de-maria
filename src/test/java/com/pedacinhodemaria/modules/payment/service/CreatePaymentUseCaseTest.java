@@ -1,6 +1,8 @@
 package com.pedacinhodemaria.modules.payment.service;
 
 import com.pedacinhodemaria.modules.order.domain.Order;
+import com.pedacinhodemaria.modules.order.domain.OrderStatus;
+import com.pedacinhodemaria.modules.order.domain.PaymentMode;
 import com.pedacinhodemaria.modules.order.repository.OrderRepository;
 import com.pedacinhodemaria.modules.payment.domain.Payment;
 import com.pedacinhodemaria.modules.payment.domain.PaymentStatus;
@@ -36,6 +38,7 @@ class CreatePaymentUseCaseTest {
     @Mock private PaymentRepository paymentRepository;
     @Mock private PaymentGateway paymentGateway;
     @Mock private PaymentMapper paymentMapper;
+    @Mock private PaymentReconciliationService reconciliationService;
 
     @InjectMocks
     private CreatePaymentUseCase useCase;
@@ -46,6 +49,8 @@ class CreatePaymentUseCaseTest {
     void setUp() {
         order = Order.builder()
                 .orderCode("PM-ABCDE")
+                .paymentMode(PaymentMode.ONLINE)
+                .status(OrderStatus.PENDING_PAYMENT)
                 .totalPrice(new BigDecimal("30.90"))
                 .build();
     }
