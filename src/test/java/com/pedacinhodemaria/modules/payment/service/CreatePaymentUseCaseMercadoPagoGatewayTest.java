@@ -3,6 +3,8 @@ package com.pedacinhodemaria.modules.payment.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pedacinhodemaria.modules.order.domain.Order;
+import com.pedacinhodemaria.modules.order.domain.OrderStatus;
+import com.pedacinhodemaria.modules.order.domain.PaymentMode;
 import com.pedacinhodemaria.modules.order.repository.OrderRepository;
 import com.pedacinhodemaria.modules.payment.domain.Payment;
 import com.pedacinhodemaria.modules.payment.dto.PaymentResponse;
@@ -64,10 +66,13 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
         // já está ligado ao mock quando o construtor chama .baseUrl(...).build().
         MercadoPagoPaymentGateway realGateway = new MercadoPagoPaymentGateway(builder, BASE_URL, TOKEN);
 
-        useCase = new CreatePaymentUseCase(orderRepository, paymentRepository, realGateway, paymentMapper);
+        useCase = new CreatePaymentUseCase(orderRepository, paymentRepository, realGateway, paymentMapper,
+                org.mockito.Mockito.mock(PaymentReconciliationService.class));
 
         Order order = Order.builder()
                 .orderCode(ORDER_CODE)
+                .paymentMode(PaymentMode.ONLINE)
+                .status(OrderStatus.PENDING_PAYMENT)
                 .totalPrice(new BigDecimal("42.50"))
                 .build();
         when(orderRepository.findByOrderCode(ORDER_CODE)).thenReturn(Optional.of(order));
