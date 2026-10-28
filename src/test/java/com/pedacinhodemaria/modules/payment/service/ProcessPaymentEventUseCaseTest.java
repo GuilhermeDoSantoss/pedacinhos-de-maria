@@ -1,10 +1,13 @@
 package com.pedacinhodemaria.modules.payment.service;
 
+import com.pedacinhodemaria.modules.order.service.ConfirmOrderPaymentUseCase;
 import com.pedacinhodemaria.modules.payment.domain.ApplyEventResult;
 import com.pedacinhodemaria.modules.payment.domain.Payment;
 import com.pedacinhodemaria.modules.payment.domain.PaymentEvent;
 import com.pedacinhodemaria.modules.payment.domain.PaymentEventType;
 import com.pedacinhodemaria.modules.payment.domain.PaymentStatus;
+import com.pedacinhodemaria.modules.payment.gateway.PaymentGateway;
+import com.pedacinhodemaria.modules.payment.gateway.PaymentGatewayStatus;
 import com.pedacinhodemaria.modules.payment.repository.PaymentRepository;
 import com.pedacinhodemaria.shared.exception.PaymentConcurrencyException;
 import com.pedacinhodemaria.shared.exception.PaymentNotFoundException;
@@ -30,16 +33,24 @@ class ProcessPaymentEventUseCaseTest {
 
     @Mock private PaymentRepository paymentRepository;
     @Mock private MongoTemplate mongoTemplate;
+    @Mock private PaymentGateway paymentGateway;
+    @Mock private ConfirmOrderPaymentUseCase confirmOrderPaymentUseCase;
 
     @InjectMocks
     private ProcessPaymentEventUseCase useCase;
 
     private Payment pendingPayment() {
         return Payment.builder()
-                .paymentId("p1").orderCode("PM-ABCDE")
+                .paymentId("p1").orderCode("PM-ABCDE").amount(new java.math.BigDecimal("30.90")).providerTransactionId("ORD1")
                 .status(PaymentStatus.PENDING).events(new ArrayList<>())
                 .createdAt(Instant.now()).updatedAt(Instant.now())
                 .build();
+    }
+
+    /** A aprovação só é aplicada depois de o provedor confirmá-la (ver ProcessPaymentEventVerificationTest). */
+    private void givenProviderApproves() {
+        when(paymentGateway.fetchPayment("ORD1")).thenReturn(new PaymentGatewayStatus("ORD1", "p1",
+                new java.math.BigDecimal("30.90"), "BRL", PaymentEventType.PAYMENT_APPROVED));
     }
 
     private PaymentEvent approvedEvent(String id) {
@@ -60,6 +71,7 @@ class ProcessPaymentEventUseCaseTest {
     @Test
     void appliesEventAndPersistsOnFirstAttemptWhenNoConcurrentWrite() {
         Payment payment = pendingPayment();
+        givenProviderApproves();
         when(paymentRepository.findByPaymentId("p1")).thenReturn(Optional.of(payment));
         // findAndReplace devolve o objeto substituído (anulável), não Optional —
         // ver javadoc de ProcessPaymentEventUseCase sobre a assinatura real.
@@ -76,6 +88,7 @@ class ProcessPaymentEventUseCaseTest {
     @Test
     void retriesWhenConcurrentWriteWinsTheFirstAttempt() {
         Payment firstRead = pendingPayment();
+        givenProviderApproves();
         Payment secondRead = pendingPayment(); // simula releitura após a corrida
         when(paymentRepository.findByPaymentId("p1"))
                 .thenReturn(Optional.of(firstRead))
@@ -94,6 +107,7 @@ class ProcessPaymentEventUseCaseTest {
     @Test
     void throwsPaymentConcurrencyExceptionAfterExhaustingRetries() {
         Payment payment = pendingPayment();
+        givenProviderApproves();
         when(paymentRepository.findByPaymentId("p1")).thenReturn(Optional.of(payment));
         when(mongoTemplate.findAndReplace(any(Query.class), any(Payment.class)))
                 .thenReturn(null); // sempre perde a corrida
