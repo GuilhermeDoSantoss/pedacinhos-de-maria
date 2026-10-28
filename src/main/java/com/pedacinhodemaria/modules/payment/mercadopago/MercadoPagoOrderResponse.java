@@ -7,12 +7,18 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Resposta de POST /v1/orders. @JsonIgnoreProperties(ignoreUnknown = true) em
- * todos os níveis: só lemos o que o adapter usa (id da order, e por payment:
- * id, date_of_expiration, qr_code e qr_code_base64).
+ * Resposta de POST /v1/orders (criação) e de GET /v1/orders/{id} (consulta).
+ * @JsonIgnoreProperties(ignoreUnknown = true) em todos os níveis: só lemos o que o adapter usa.
+ *
+ * Criação: id da order e, por payment, id, date_of_expiration, qr_code e qr_code_base64.
+ * Consulta: external_reference, total_amount, currency, status e status_detail, que o adapter traduz para
+ * PaymentGatewayStatus. Todos podem vir nulos; quem decide se a ausência invalida a resposta é o adapter.
  *
  * Order ID (id da order) e Payment ID (id dentro de transactions.payments) são
  * identificadores distintos; o adapter usa o da order como providerTransactionId.
+ *
+ * total_amount é lido como texto (o provedor o envia como string) e interpretado como valor pelo adapter,
+ * que rejeita o que não for número.
  *
  * date_of_expiration é lido de transactions.payments[0] e interpretado como
  * ISO-8601 com offset pelo adapter; a documentação publicada não o lista, então
@@ -21,6 +27,11 @@ import java.util.Optional;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record MercadoPagoOrderResponse(
         String id,
+        @JsonProperty("external_reference") String externalReference,
+        @JsonProperty("total_amount") String totalAmount,
+        String currency,
+        String status,
+        @JsonProperty("status_detail") String statusDetail,
         Transactions transactions
 ) {
 
