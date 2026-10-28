@@ -1,5 +1,6 @@
 package com.pedacinhodemaria.modules.payment.service;
 
+import com.pedacinhodemaria.modules.order.service.ConfirmOrderPaymentUseCase;
 import com.pedacinhodemaria.modules.payment.domain.Payment;
 import com.pedacinhodemaria.modules.payment.domain.PaymentStatus;
 import com.pedacinhodemaria.modules.payment.dto.PaymentResponse;
@@ -24,6 +25,8 @@ class GetPaymentUseCaseTest {
 
     @Mock private PaymentRepository paymentRepository;
     @Mock private PaymentMapper paymentMapper;
+    @Mock private PaymentReconciliationService reconciliationService;
+    @Mock private ConfirmOrderPaymentUseCase confirmOrderPaymentUseCase;
 
     @InjectMocks
     private GetPaymentUseCase useCase;
