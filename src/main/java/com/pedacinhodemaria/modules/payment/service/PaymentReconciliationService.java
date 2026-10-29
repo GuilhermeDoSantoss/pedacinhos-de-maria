@@ -24,6 +24,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * confirmado, nada muda: a tentativa continua ativa, o cliente não recebe outra cobrança e uma
  * eventual aprovação tardia ainda é reconhecida.
  *
+ * Tentativa sem providerTransactionId (cobrança ainda sem identificação no provedor) é ignorada: não há o
+ * que consultar nem cancelar, e consultar com identificador nulo não é uma consulta válida.
+ *
  * Aplica o resultado pelo ProcessPaymentEventUseCase, o mesmo do pipeline, com ids de evento no formato
  * do webhook ({orderId}:{tipo}), então os dois caminhos se deduplicam. É chamado quando o cliente consulta
  * ou pede nova cobrança, sem agendador. Limita a uma ida ao provedor a cada 10 s por pagamento (memória
@@ -43,7 +46,7 @@ public class PaymentReconciliationService {
 
     public void reconcile(Payment payment) {
         Instant now = Instant.now();
-        if (!payment.isActive() || !acquireCheckSlot(payment.getPaymentId(), now)) {
+        if (!payment.isActive() || !hasProviderReference(payment) || !acquireCheckSlot(payment.getPaymentId(), now)) {
             return;
         }
         try {
@@ -56,6 +59,11 @@ public class PaymentReconciliationService {
         } catch (PaymentGatewayException | PaymentVerificationException | PaymentConcurrencyException ex) {
             log.warn("PAYMENT_RECONCILE_FAILED paymentId={} reason={}", payment.getPaymentId(), ex.getClass().getSimpleName());
         }
+    }
+
+    private boolean hasProviderReference(Payment payment) {
+        String reference = payment.getProviderTransactionId();
+        return reference != null && !reference.isBlank();
     }
 
     private boolean isPastDeadline(Payment payment, Instant now) {
