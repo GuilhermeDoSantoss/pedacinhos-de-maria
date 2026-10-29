@@ -1,8 +1,6 @@
 package com.pedacinhodemaria.modules.payment.gateway;
 
 import com.pedacinhodemaria.modules.payment.domain.PaymentEventType;
-import com.pedacinhodemaria.shared.exception.PaymentGatewayAuthenticationException;
-import com.pedacinhodemaria.shared.exception.PaymentGatewayValidationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;

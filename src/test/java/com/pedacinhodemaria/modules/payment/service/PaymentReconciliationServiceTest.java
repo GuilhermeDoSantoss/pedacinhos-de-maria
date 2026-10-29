@@ -6,7 +6,7 @@ import com.pedacinhodemaria.modules.payment.domain.PaymentEventType;
 import com.pedacinhodemaria.modules.payment.domain.PaymentStatus;
 import com.pedacinhodemaria.modules.payment.gateway.PaymentGateway;
 import com.pedacinhodemaria.modules.payment.gateway.PaymentGatewayStatus;
-import com.pedacinhodemaria.shared.exception.PaymentGatewayUnavailableException;
+import com.pedacinhodemaria.modules.payment.gateway.PaymentGatewayUnavailableException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
