@@ -5,17 +5,21 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
+import java.net.SocketTimeoutException;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withRawStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
@@ -92,6 +96,43 @@ class MercadoPagoFetchPaymentTest {
         assertThatThrownBy(() -> gateway.fetchPayment("ORD1"))
                 .isInstanceOf(PaymentGatewayValidationException.class)
                 .hasMessageNotContaining(TOKEN);
+    }
+
+    @Test
+    void aBadRequestOnFetchIsAValidationError() {
+        server.expect(requestTo(BASE_URL + "/v1/orders/ORD1")).andRespond(withStatus(HttpStatus.BAD_REQUEST));
+
+        assertThatThrownBy(() -> gateway.fetchPayment("ORD1"))
+                .isInstanceOf(PaymentGatewayValidationException.class)
+                .hasMessageNotContaining(TOKEN);
+    }
+
+    /**
+     * Uma consulta que não respondeu de forma conclusiva não prova nada sobre a cobrança: 408/425/423/402/418
+     * e 5xx são resultado ambíguo, nunca rejeição, e o chamador deve manter a cobrança como pagável.
+     */
+    @ParameterizedTest(name = "HTTP {0} on fetch is an ambiguous result")
+    @ValueSource(ints = {402, 408, 418, 423, 425, 500, 503})
+    void unclassifiedClientErrorsAndServerErrorsOnFetchAreAmbiguous(int status) {
+        server.expect(requestTo(BASE_URL + "/v1/orders/ORD1")).andRespond(withRawStatus(status));
+
+        assertThatThrownBy(() -> gateway.fetchPayment("ORD1"))
+                .isInstanceOf(PaymentGatewayUnavailableException.class)
+                .hasMessageNotContaining(TOKEN);
+        server.verify();
+    }
+
+    @Test
+    void aSimulatedReadTimeoutOnFetchIsAmbiguous() {
+        server.expect(requestTo(BASE_URL + "/v1/orders/ORD1"))
+                .andRespond(request -> {
+                    throw new SocketTimeoutException("read timed out");
+                });
+
+        assertThatThrownBy(() -> gateway.fetchPayment("ORD1"))
+                .isInstanceOf(PaymentGatewayUnavailableException.class)
+                .hasMessageNotContaining(TOKEN);
+        server.verify();
     }
 
     @Test

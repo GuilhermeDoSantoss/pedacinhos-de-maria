@@ -1,7 +1,14 @@
 package com.pedacinhodemaria.modules.payment.gateway;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -10,6 +17,7 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
+import java.net.SocketTimeoutException;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.Instant;
@@ -21,6 +29,7 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withBadRequest;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withRawStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
@@ -103,6 +112,56 @@ class MercadoPagoPaymentGatewayTest {
     }
 
     @Test
+    void mapeia422ParaPaymentGatewayValidationException() {
+        mockServer.expect(requestTo(BASE_URL + "/v1/orders")).andRespond(withStatus(HttpStatus.UNPROCESSABLE_ENTITY));
+
+        assertThatThrownBy(() -> buildGateway().createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
+                .isInstanceOf(PaymentGatewayValidationException.class);
+        mockServer.verify();
+    }
+
+    /**
+     * 408/425 (resposta que pode não ter chegado), 423 (mesma chave de idempotência em processamento),
+     * 402 (variantes da Orders API podem devolvê-lo depois de a order existir) e 418 (4xx desconhecido):
+     * na criação nenhum deles prova que a cobrança não foi criada, então não podem virar Validation.
+     */
+    @ParameterizedTest(name = "HTTP {0} na criação é resultado ambíguo, não rejeição")
+    @ValueSource(ints = {402, 408, 418, 423, 425})
+    void status4xxNaoClassificadoNaCriacaoEhResultadoAmbiguo(int status) {
+        mockServer.expect(requestTo(BASE_URL + "/v1/orders")).andRespond(withRawStatus(status));
+
+        assertThatThrownBy(() -> buildGateway().createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
+                .isInstanceOf(PaymentGatewayUnavailableException.class)
+                .isNotInstanceOf(PaymentGatewayValidationException.class)
+                .hasMessageNotContaining(TOKEN);
+        mockServer.verify();
+    }
+
+    @ParameterizedTest(name = "HTTP {0} na criação é indisponibilidade ambígua")
+    @ValueSource(ints = {500, 502, 503, 504})
+    void mapeia5xxParaPaymentGatewayUnavailableException(int status) {
+        mockServer.expect(requestTo(BASE_URL + "/v1/orders")).andRespond(withRawStatus(status));
+
+        assertThatThrownBy(() -> buildGateway().createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
+                .isInstanceOf(PaymentGatewayUnavailableException.class);
+        mockServer.verify();
+    }
+
+    @Test
+    void timeoutDeLeituraSimuladoNaCriacaoEhResultadoAmbiguo() {
+        // O provedor pode ter criado a order antes de a leitura da resposta estourar o prazo.
+        mockServer.expect(requestTo(BASE_URL + "/v1/orders"))
+                .andRespond(request -> {
+                    throw new SocketTimeoutException("read timed out");
+                });
+
+        assertThatThrownBy(() -> buildGateway().createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
+                .isInstanceOf(PaymentGatewayUnavailableException.class)
+                .hasMessageNotContaining(TOKEN);
+        mockServer.verify();
+    }
+
+    @Test
     void mapeia409ParaPaymentGatewayConflictException() {
         mockServer.expect(requestTo(BASE_URL + "/v1/orders")).andRespond(withStatus(HttpStatus.CONFLICT));
 
@@ -151,6 +210,45 @@ class MercadoPagoPaymentGatewayTest {
 
         assertThatThrownBy(() -> buildGateway().createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
                 .hasMessageNotContaining(TOKEN);
+    }
+
+    @Test
+    void logsDeFalhaNuncaContemOTokenOuOCorpoDaResposta() {
+        Logger gatewayLogger = (Logger) LoggerFactory.getLogger(MercadoPagoPaymentGateway.class);
+        Level previousLevel = gatewayLogger.getLevel();
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        gatewayLogger.setLevel(Level.DEBUG);
+        gatewayLogger.addAppender(appender);
+        try {
+            // O MockRestServiceServer exige que todas as expectativas sejam cadastradas
+            // antes da primeira requisição.
+            int[] statuses = {401, 418, 500};
+            for (int status : statuses) {
+                mockServer.expect(requestTo(BASE_URL + "/v1/orders"))
+                        .andRespond(withRawStatus(status).body("corpo-sensivel-do-provedor"));
+            }
+
+            for (int i = 0; i < statuses.length; i++) {
+                assertThatThrownBy(() -> buildGateway()
+                        .createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
+                        .hasMessageNotContaining("corpo-sensivel-do-provedor");
+            }
+            mockServer.verify();
+        } finally {
+            gatewayLogger.detachAppender(appender);
+            gatewayLogger.setLevel(previousLevel);
+            appender.stop();
+        }
+
+        assertThat(appender.list).isNotEmpty();
+        assertThat(appender.list).allSatisfy(event -> {
+            assertThat(event.getFormattedMessage())
+                    .doesNotContain(TOKEN)
+                    .doesNotContain("Bearer")
+                    .doesNotContain("corpo-sensivel-do-provedor");
+            assertThat(event.getThrowableProxy()).isNull();
+        });
     }
 
     private String successResponseBody() {

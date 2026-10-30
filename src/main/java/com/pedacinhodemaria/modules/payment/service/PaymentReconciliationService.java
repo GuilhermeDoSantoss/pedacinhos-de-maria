@@ -24,6 +24,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * confirmado, nada muda: a tentativa continua ativa, o cliente não recebe outra cobrança e uma
  * eventual aprovação tardia ainda é reconhecida.
  *
+ * O prazo de 5 minutos (Payment.expiresAt) é só o gatilho do cancelamento: passar dele nunca prova que a
+ * cobrança deixou de ser pagável no provedor, e por isso nunca muda o status por conta própria.
+ *
  * Tentativa sem providerTransactionId (cobrança ainda sem identificação no provedor) é ignorada: não há o
  * que consultar nem cancelar, e consultar com identificador nulo não é uma consulta válida.
  *
@@ -50,7 +53,7 @@ public class PaymentReconciliationService {
             return;
         }
         try {
-            PaymentGatewayStatus remote = isPastDeadline(payment, now)
+            PaymentGatewayStatus remote = payment.isPastDeadline(now)
                     ? paymentGateway.cancelPayment(payment.getProviderTransactionId())
                     : paymentGateway.fetchPayment(payment.getProviderTransactionId());
             if (remote.state() != PaymentEventType.PROVIDER_ACCEPTED) {
@@ -64,10 +67,6 @@ public class PaymentReconciliationService {
     private boolean hasProviderReference(Payment payment) {
         String reference = payment.getProviderTransactionId();
         return reference != null && !reference.isBlank();
-    }
-
-    private boolean isPastDeadline(Payment payment, Instant now) {
-        return payment.getExpiresAt() != null && now.isAfter(payment.getExpiresAt());
     }
 
     private PaymentEvent toEvent(Payment payment, PaymentEventType type, Instant now) {

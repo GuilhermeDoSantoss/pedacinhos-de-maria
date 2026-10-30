@@ -12,6 +12,9 @@ import com.pedacinhodemaria.modules.payment.repository.PaymentRepository;
 import com.pedacinhodemaria.shared.exception.PaymentVerificationException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -68,12 +71,20 @@ class ProcessPaymentEventVerificationTest {
     }
 
     private void assertRejectedWithoutSideEffects(PaymentGatewayStatus providerAnswer) {
-        givenStoredPayment(payment(PaymentStatus.PENDING, List.of()));
+        assertRejectedWithoutSideEffects(PaymentEventType.PAYMENT_APPROVED, providerAnswer);
+    }
+
+    /** O evento afirma {@code claimed}, o provedor responde {@code providerAnswer}: nada pode mudar. */
+    private void assertRejectedWithoutSideEffects(PaymentEventType claimed, PaymentGatewayStatus providerAnswer) {
+        Payment stored = payment(PaymentStatus.PENDING, List.of());
+        givenStoredPayment(stored);
         when(paymentGateway.fetchPayment("ORD1")).thenReturn(providerAnswer);
 
-        assertThatThrownBy(() -> useCase.execute(PAYMENT_ID, event(PaymentEventType.PAYMENT_APPROVED)))
+        assertThatThrownBy(() -> useCase.execute(PAYMENT_ID, event(claimed)))
                 .isInstanceOf(PaymentVerificationException.class);
 
+        assertThat(stored.getStatus()).isEqualTo(PaymentStatus.PENDING);
+        assertThat(stored.getEvents()).isEmpty();
         verify(mongoTemplate, never()).findAndReplace(any(Query.class), any(Payment.class));
         verifyNoInteractions(confirmOrderPaymentUseCase);
     }
@@ -112,15 +123,64 @@ class ProcessPaymentEventVerificationTest {
         assertRejectedWithoutSideEffects(remote(PaymentEventType.PAYMENT_APPROVED, PAYMENT_ID, "30.90", "USD"));
     }
 
-    @Test
-    void failureEventsDoNotNeedProviderVerificationAndNeverReleaseTheOrder() {
-        givenStoredPayment(payment(PaymentStatus.PENDING, List.of()));
+    @ParameterizedTest
+    @CsvSource({"PAYMENT_FAILED,FAILED", "PAYMENT_EXPIRED,EXPIRED", "PAYMENT_CANCELLED,CANCELLED"})
+    void aFailureClaimConfirmedByTheProviderEndsTheChargeAndNeverReleasesTheOrder(
+            PaymentEventType claimed, PaymentStatus expectedStatus) {
+        Payment stored = payment(PaymentStatus.PENDING, List.of());
+        givenStoredPayment(stored);
         givenWritesSucceed();
+        when(paymentGateway.fetchPayment("ORD1")).thenReturn(remote(claimed, PAYMENT_ID, "30.90", "BRL"));
 
-        ApplyEventResult result = useCase.execute(PAYMENT_ID, event(PaymentEventType.PAYMENT_FAILED));
+        ApplyEventResult result = useCase.execute(PAYMENT_ID, event(claimed));
 
         assertThat(result).isEqualTo(ApplyEventResult.APPLIED);
+        assertThat(stored.getStatus()).isEqualTo(expectedStatus);
+        verify(paymentGateway).fetchPayment("ORD1");
+        verifyNoInteractions(confirmOrderPaymentUseCase);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PaymentEventType.class, names = {"PAYMENT_FAILED", "PAYMENT_EXPIRED", "PAYMENT_CANCELLED"})
+    void aFailureClaimStillPendingAtTheProviderIsRejectedSoTheDeliveryIsRetried(PaymentEventType claimed) {
+        assertRejectedWithoutSideEffects(claimed, remote(PaymentEventType.PROVIDER_ACCEPTED, PAYMENT_ID, "30.90", "BRL"));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PaymentEventType.class, names = {"PAYMENT_FAILED", "PAYMENT_EXPIRED", "PAYMENT_CANCELLED"})
+    void aFailureClaimWhileTheProviderSaysTheChargeWasPaidIsRejectedAndNeverEndsTheCharge(PaymentEventType claimed) {
+        assertRejectedWithoutSideEffects(claimed, remote(PaymentEventType.PAYMENT_APPROVED, PAYMENT_ID, "30.90", "BRL"));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PaymentEventType.class, names = {"PAYMENT_FAILED", "PAYMENT_EXPIRED", "PAYMENT_CANCELLED"})
+    void aFailureClaimForAnotherReferenceIsRejected(PaymentEventType claimed) {
+        assertRejectedWithoutSideEffects(claimed, remote(claimed, "outro-pagamento", "30.90", "BRL"));
+    }
+
+    @Test
+    void aRedeliveredFailureEventOfAnAlreadyEndedChargeIsADuplicateAndNeverAsksTheProvider() {
+        PaymentEvent failure = event(PaymentEventType.PAYMENT_FAILED);
+        givenStoredPayment(payment(PaymentStatus.FAILED, List.of(failure)));
+        givenWritesSucceed();
+
+        ApplyEventResult result = useCase.execute(PAYMENT_ID, failure);
+
+        assertThat(result).isEqualTo(ApplyEventResult.DUPLICATE);
         verifyNoInteractions(paymentGateway, confirmOrderPaymentUseCase);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PaymentEventType.class, names = {"PAYMENT_FAILED", "PAYMENT_EXPIRED", "PAYMENT_CANCELLED"})
+    void aFailureClaimArrivingAfterPaymentIsIgnoredAsOutOfOrderAndNeverAsksTheProvider(PaymentEventType claimed) {
+        givenStoredPayment(payment(PaymentStatus.PAID, List.of()));
+        givenWritesSucceed();
+
+        ApplyEventResult result = useCase.execute(PAYMENT_ID, event(claimed));
+
+        assertThat(result).isEqualTo(ApplyEventResult.IGNORED_OUT_OF_ORDER);
+        verifyNoInteractions(paymentGateway);
+        verify(confirmOrderPaymentUseCase).execute("PM-ONL01");
     }
 
     @Test

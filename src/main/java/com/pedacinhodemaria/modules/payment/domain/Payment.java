@@ -196,4 +196,11 @@ public class Payment {
     public boolean isActive() {
         return status.isActive();
     }
+    /**
+ * Verifica se o prazo operacional do PIX terminou.
+ * Não altera o status financeiro nem registra eventos.
+ */
+    public boolean isPastDeadline(Instant now) {
+        return expiresAt != null && !now.isBefore(expiresAt);
+    }
 }

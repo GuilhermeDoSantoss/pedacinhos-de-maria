@@ -109,6 +109,8 @@ public class MercadoPagoPaymentGateway implements PaymentGateway {
     /**
      * POST /v1/orders/{id}/cancel só vale para order ainda pendente. Em 409 (já paga ou já encerrada) o
      * estado real vem da consulta seguinte; o corpo da resposta de cancelamento nunca é usado como prova.
+     * Só o 409 é absorvido: qualquer outra falha (inclusive 4xx ambíguo e 404) propaga sem consulta, e a
+     * cobrança deve continuar sendo tratada como pagável.
      */
     @Override
     public PaymentGatewayStatus cancelPayment(String providerTransactionId) {
@@ -228,6 +230,23 @@ public class MercadoPagoPaymentGateway implements PaymentGateway {
     }
 
     /**
+     * Único ponto onde um status HTTP do Mercado Pago vira exceção do gateway. Vale para criação, consulta e
+     * cancelamento; o significado financeiro de cada tipo depende da operação (ver Javadoc de cada exceção):
+     * <ul>
+     *   <li>401/403: {@link PaymentGatewayAuthenticationException} (configuração do token).</li>
+     *   <li>409: {@link PaymentGatewayConflictException}. Na criação, a chave de idempotência já foi usada e a
+     *       order pode existir; no cancelamento, a order está em estado que não aceita cancelar.</li>
+     *   <li>429: {@link PaymentGatewayRateLimitException}.</li>
+     *   <li>400/404/422: {@link PaymentGatewayValidationException}, rejeição HTTP da requisição. Não é prova
+     *       financeira de que nenhuma cobrança existe: a documentação do provedor registra erro transitório de
+     *       idempotência até em 400.</li>
+     *   <li>Qualquer outro 4xx (408, 423, 425, 402, 418...), 5xx, timeout e falha de rede:
+     *       {@link PaymentGatewayUnavailableException}, resultado ambíguo. Um 4xx não listado acima nunca é
+     *       tratado como rejeição: 408 e 425 indicam resposta que não chegou, 423 indica operação em andamento
+     *       com a mesma chave de idempotência, e variantes da Orders API podem devolver 402 depois de a order
+     *       existir.</li>
+     * </ul>
+     *
      * Nunca inclui o corpo da resposta do provider (poderia ecoar dados
      * sensíveis) nem o header Authorization em nenhuma exceção ou log —
      * só o status HTTP e uma mensagem fixa nossa.
@@ -247,9 +266,14 @@ public class MercadoPagoPaymentGateway implements PaymentGateway {
             log.warn("MERCADOPAGO_GATEWAY_RATE_LIMITED");
             return new PaymentGatewayRateLimitException("Limite de requisições do Mercado Pago atingido");
         }
-        if (status.is4xxClientError()) {
+        if (status.value() == 400 || status.value() == 404 || status.value() == 422) {
             log.warn("MERCADOPAGO_GATEWAY_REQUEST_REJECTED status={}", status.value());
             return new PaymentGatewayValidationException("Mercado Pago rejeitou a requisição");
+        }
+        if (status.is4xxClientError()) {
+            // 4xx fora da lista acima não comprova rejeição: o resultado da operação é desconhecido.
+            log.warn("MERCADOPAGO_GATEWAY_RESULT_UNKNOWN status={}", status.value());
+            return new PaymentGatewayUnavailableException("Mercado Pago indisponível no momento");
         }
         log.warn("MERCADOPAGO_GATEWAY_SERVER_ERROR status={}", status.value());
         return new PaymentGatewayUnavailableException("Mercado Pago indisponível no momento");

@@ -8,6 +8,14 @@ package com.pedacinhodemaria.modules.payment.gateway;
  */
 public interface PaymentGateway {
 
+    /**
+     * Cria a cobrança no provedor. Uma exceção desta chamada NÃO prova, por si só, que nenhuma cobrança foi
+     * criada: o provedor pode ter processado a requisição e a resposta não ter chegado. Só
+     * PaymentGatewayValidationException indica rejeição HTTP da requisição, e mesmo ela não autoriza sozinha
+     * a decisão financeira de encerrar a tentativa e criar outra com novo paymentId. Essa decisão pertence à
+     * camada de aplicação, com evidência adicional. Qualquer outra exceção significa que a cobrança pode
+     * existir e pode ser paga.
+     */
     PaymentGatewayResponse createPayment(PaymentGatewayRequest request);
 
     /**

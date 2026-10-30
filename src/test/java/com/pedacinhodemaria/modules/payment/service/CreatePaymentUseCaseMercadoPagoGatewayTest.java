@@ -20,7 +20,11 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
@@ -89,7 +93,7 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
     @Test
     void criaPagamentoComMercadoPagoPaymentGatewayRealEMapeiaDiretamenteOsCamposNoPaymentPersistido() {
         mockServer.expect(requestTo(BASE_URL + "/v1/orders"))
-                .andRespond(withSuccess(successResponseBody(), MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess(successResponseBody(providerExpiryIn(30)), MediaType.APPLICATION_JSON));
 
         useCase.execute(ORDER_CODE);
 
@@ -100,7 +104,6 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
         assertThat(saved.getProviderTransactionId()).isEqualTo("ORD01example");
         assertThat(saved.getCopyPaste()).isEqualTo("00020126copiaecola");
         assertThat(saved.getQrCode()).isEqualTo("iVBORfake==");
-        assertThat(saved.getExpiresAt()).isEqualTo(Instant.parse("2026-10-08T17:32:10Z"));
         assertThat(saved.getPaymentId()).isNotBlank();
         assertThat(saved.getProviderTransactionId()).isNotEqualTo(saved.getPaymentId());
 
@@ -108,9 +111,37 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
     }
 
     @Test
+    void oPrazoDoClienteEhDeCincoMinutosMesmoQueOProvedorValhaTrintaMinutos() {
+        Instant providerExpiry = providerExpiryIn(30);
+        mockServer.expect(requestTo(BASE_URL + "/v1/orders"))
+                .andRespond(withSuccess(successResponseBody(providerExpiry), MediaType.APPLICATION_JSON));
+
+        useCase.execute(ORDER_CODE);
+
+        Payment saved = savedPayment();
+        assertThat(Duration.between(saved.getCreatedAt(), saved.getExpiresAt())).isEqualTo(Duration.ofMinutes(5));
+        assertThat(saved.getExpiresAt()).isBefore(providerExpiry);
+
+        mockServer.verify();
+    }
+
+    @Test
+    void umVencimentoDoProvedorMenorQueCincoMinutosEhMapeadoExatamentePeloAdaptadorReal() {
+        Instant providerExpiry = providerExpiryIn(2);
+        mockServer.expect(requestTo(BASE_URL + "/v1/orders"))
+                .andRespond(withSuccess(successResponseBody(providerExpiry), MediaType.APPLICATION_JSON));
+
+        useCase.execute(ORDER_CODE);
+
+        assertThat(savedPayment().getExpiresAt()).isEqualTo(providerExpiry);
+
+        mockServer.verify();
+    }
+
+    @Test
     void paymentProviderRefleteOProviderNameDoGatewayAtivo() {
         mockServer.expect(requestTo(BASE_URL + "/v1/orders"))
-                .andRespond(withSuccess(successResponseBody(), MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess(successResponseBody(providerExpiryIn(30)), MediaType.APPLICATION_JSON));
 
         useCase.execute(ORDER_CODE);
 
@@ -132,7 +163,7 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
                     JsonNode json = new ObjectMapper().readTree(body);
                     capturedExternalReference.set(json.path("external_reference").asText(null));
                 })
-                .andRespond(withSuccess(successResponseBody(), MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess(successResponseBody(providerExpiryIn(30)), MediaType.APPLICATION_JSON));
 
         useCase.execute(ORDER_CODE);
 
@@ -158,7 +189,21 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
         verify(paymentRepository, never()).save(any(Payment.class));
     }
 
-    private String successResponseBody() {
+    private Payment savedPayment() {
+        var captor = org.mockito.ArgumentCaptor.forClass(Payment.class);
+        verify(paymentRepository).save(captor.capture());
+        return captor.getValue();
+    }
+
+    /** Instante no futuro, em milissegundos: é a precisão que o provedor devolve e que o adaptador lê. */
+    private Instant providerExpiryIn(long minutes) {
+        return Instant.now().plus(minutes, ChronoUnit.MINUTES).truncatedTo(ChronoUnit.MILLIS);
+    }
+
+    private String successResponseBody(Instant providerExpiry) {
+        // Mesmo formato que o provedor devolve: milissegundos sempre presentes e deslocamento de Brasília.
+        String dateOfExpiration = providerExpiry.atOffset(ZoneOffset.ofHours(-3))
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSxxx"));
         return """
                 {
                   "id": "ORD01example",
@@ -166,7 +211,7 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
                     "payments": [
                       {
                         "id": "PAY01example",
-                        "date_of_expiration": "2026-10-08T14:32:10.000-03:00",
+                        "date_of_expiration": "%s",
                         "payment_method": {
                           "qr_code": "00020126copiaecola",
                           "qr_code_base64": "iVBORfake=="
@@ -175,6 +220,6 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
                     ]
                   }
                 }
-                """;
+                """.formatted(dateOfExpiration);
     }
 }
