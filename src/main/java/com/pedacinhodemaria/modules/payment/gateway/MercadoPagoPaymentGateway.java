@@ -33,7 +33,9 @@ import java.util.function.Supplier;
  *
  * Criação de order PIX e idempotência validadas contra o SANDBOX real pelo
  * MercadoPagoSandboxSmokeIT (execução explícita). Produção não foi validada
- * nem ativada.
+ * nem ativada. O sandbox valida que repetir a mesma chave devolve a mesma order, mas NÃO prova por quanto
+ * tempo o provedor retém a chave; por isso a aplicação não repete createPayment por padrão (ver
+ * PaymentCreationPolicy).
  *
  * payer.email é obrigatório na API para PIX online, e o sistema não coleta
  * e-mail do cliente (decisão de produto). Por isso o payer só é enviado se o

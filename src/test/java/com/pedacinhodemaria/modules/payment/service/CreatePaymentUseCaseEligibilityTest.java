@@ -7,9 +7,6 @@ import com.pedacinhodemaria.modules.order.repository.OrderRepository;
 import com.pedacinhodemaria.modules.payment.domain.Payment;
 import com.pedacinhodemaria.modules.payment.domain.PaymentStatus;
 import com.pedacinhodemaria.modules.payment.dto.PaymentResponse;
-import com.pedacinhodemaria.modules.payment.gateway.PaymentGateway;
-import com.pedacinhodemaria.modules.payment.gateway.PaymentGatewayRequest;
-import com.pedacinhodemaria.modules.payment.gateway.PaymentGatewayResponse;
 import com.pedacinhodemaria.modules.payment.mapper.PaymentMapper;
 import com.pedacinhodemaria.modules.payment.repository.PaymentRepository;
 import com.pedacinhodemaria.shared.exception.PaymentNotAllowedException;
@@ -23,8 +20,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 
 import java.math.BigDecimal;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 
@@ -45,7 +40,7 @@ class CreatePaymentUseCaseEligibilityTest {
 
     @Mock private OrderRepository orderRepository;
     @Mock private PaymentRepository paymentRepository;
-    @Mock private PaymentGateway paymentGateway;
+    @Mock private PaymentChargeCreator chargeCreator;
     @Mock private PaymentMapper paymentMapper;
     @Mock private PaymentReconciliationService reconciliationService;
 
@@ -68,7 +63,7 @@ class CreatePaymentUseCaseEligibilityTest {
 
         assertThatThrownBy(() -> useCase.execute(ORDER_CODE)).isInstanceOf(PaymentNotAllowedException.class);
 
-        verifyNoInteractions(paymentRepository, paymentGateway, reconciliationService);
+        verifyNoInteractions(paymentRepository, chargeCreator, reconciliationService);
     }
 
     @Test
@@ -81,7 +76,7 @@ class CreatePaymentUseCaseEligibilityTest {
                     assertThat(ex.getMessage()).contains("balcão");
                 });
 
-        verifyNoInteractions(paymentRepository, paymentGateway, reconciliationService);
+        verifyNoInteractions(paymentRepository, chargeCreator, reconciliationService);
     }
 
     @ParameterizedTest
@@ -92,8 +87,8 @@ class CreatePaymentUseCaseEligibilityTest {
 
         assertThatThrownBy(() -> useCase.execute(ORDER_CODE)).isInstanceOf(PaymentNotAllowedException.class);
 
-        verifyNoInteractions(paymentGateway, reconciliationService);
-        verify(paymentRepository, never()).save(any(Payment.class));
+        verifyNoInteractions(chargeCreator, reconciliationService);
+        verify(chargeCreator, never()).createNew(any(Order.class));
     }
 
     @Test
@@ -107,8 +102,8 @@ class CreatePaymentUseCaseEligibilityTest {
         assertThat(useCase.execute(ORDER_CODE)).isNotNull();
 
         verify(paymentMapper).toResponse(olderPaid);
-        verifyNoInteractions(paymentGateway, reconciliationService);
-        verify(paymentRepository, never()).save(any(Payment.class));
+        verifyNoInteractions(chargeCreator, reconciliationService);
+        verify(chargeCreator, never()).createNew(any(Order.class));
     }
 
     @Test
@@ -121,8 +116,8 @@ class CreatePaymentUseCaseEligibilityTest {
                 .isInstanceOfSatisfying(PaymentNotAllowedException.class,
                         ex -> assertThat(ex.getHttpStatus()).isEqualTo(HttpStatus.CONFLICT));
 
-        verifyNoInteractions(paymentGateway, reconciliationService);
-        verify(paymentRepository, never()).save(any(Payment.class));
+        verifyNoInteractions(chargeCreator, reconciliationService);
+        verify(chargeCreator, never()).createNew(any(Order.class));
     }
 
     @Test
@@ -138,8 +133,8 @@ class CreatePaymentUseCaseEligibilityTest {
 
         verify(reconciliationService).reconcile(pending);
         verify(paymentMapper).toResponse(paid);
-        verifyNoInteractions(paymentGateway);
-        verify(paymentRepository, never()).save(any(Payment.class));
+        verifyNoInteractions(chargeCreator);
+        verify(chargeCreator, never()).createNew(any(Order.class));
     }
 
     @Test
@@ -149,16 +144,13 @@ class CreatePaymentUseCaseEligibilityTest {
         givenOrder(PaymentMode.ONLINE, OrderStatus.PENDING_PAYMENT);
         when(paymentRepository.findByOrderCodeOrderByCreatedAtDesc(ORDER_CODE))
                 .thenReturn(List.of(pending), List.of(cancelled));
-        when(paymentGateway.createPayment(any(PaymentGatewayRequest.class))).thenReturn(
-                new PaymentGatewayResponse("ORD-NEW", "qr", "copy", Instant.now().plus(30, ChronoUnit.MINUTES)));
-        when(paymentGateway.providerName()).thenReturn("SANDBOX");
-        when(paymentRepository.save(any(Payment.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(paymentMapper.toResponse(any(Payment.class))).thenReturn(mock(PaymentResponse.class));
+        Payment created = attempt("p2", PaymentStatus.PENDING);
+        when(chargeCreator.createNew(any(Order.class))).thenReturn(created);
+        when(paymentMapper.toResponse(created)).thenReturn(mock(PaymentResponse.class));
 
         useCase.execute(ORDER_CODE);
 
         verify(reconciliationService).reconcile(pending);
-        verify(paymentGateway).createPayment(any(PaymentGatewayRequest.class));
-        verify(paymentRepository).save(any(Payment.class));
+        verify(chargeCreator).createNew(any(Order.class));
     }
 }

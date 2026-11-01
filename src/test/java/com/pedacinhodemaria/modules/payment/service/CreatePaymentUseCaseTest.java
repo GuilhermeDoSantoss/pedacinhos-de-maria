@@ -4,41 +4,42 @@ import com.pedacinhodemaria.modules.order.domain.Order;
 import com.pedacinhodemaria.modules.order.domain.OrderStatus;
 import com.pedacinhodemaria.modules.order.domain.PaymentMode;
 import com.pedacinhodemaria.modules.order.repository.OrderRepository;
+import com.pedacinhodemaria.modules.payment.domain.InterventionReason;
+import com.pedacinhodemaria.modules.payment.domain.OrphanCharge;
 import com.pedacinhodemaria.modules.payment.domain.Payment;
 import com.pedacinhodemaria.modules.payment.domain.PaymentStatus;
 import com.pedacinhodemaria.modules.payment.dto.PaymentResponse;
-import com.pedacinhodemaria.modules.payment.gateway.PaymentGateway;
-import com.pedacinhodemaria.modules.payment.gateway.PaymentGatewayResponse;
 import com.pedacinhodemaria.modules.payment.mapper.PaymentMapper;
 import com.pedacinhodemaria.modules.payment.repository.PaymentRepository;
 import com.pedacinhodemaria.shared.exception.OrderNotFoundException;
+import com.pedacinhodemaria.shared.exception.PaymentNotAllowedException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.dao.DuplicateKeyException;
 
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class CreatePaymentUseCaseTest {
 
     @Mock private OrderRepository orderRepository;
     @Mock private PaymentRepository paymentRepository;
-    @Mock private PaymentGateway paymentGateway;
     @Mock private PaymentMapper paymentMapper;
     @Mock private PaymentReconciliationService reconciliationService;
+    @Mock private PaymentChargeCreator chargeCreator;
 
     @InjectMocks
     private CreatePaymentUseCase useCase;
@@ -55,84 +56,162 @@ class CreatePaymentUseCaseTest {
                 .build();
     }
 
+    private Payment attempt(String paymentId, PaymentStatus status) {
+        return Payment.builder().paymentId(paymentId).orderCode("PM-ABCDE").status(status).build();
+    }
+
     @Test
     void throwsOrderNotFoundExceptionWhenOrderCodeDoesNotExist() {
         when(orderRepository.findByOrderCode("PM-ZZZZZ")).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> useCase.execute("PM-ZZZZZ"))
-                .isInstanceOf(OrderNotFoundException.class);
+        assertThatThrownBy(() -> useCase.execute("PM-ZZZZZ")).isInstanceOf(OrderNotFoundException.class);
 
-        verifyNoInteractions(paymentGateway);
+        verifyNoInteractions(chargeCreator);
     }
 
     @Test
     void createsNewPaymentWhenNoActiveAttemptExists() {
+        Payment created = attempt("new-id", PaymentStatus.PENDING);
         when(orderRepository.findByOrderCode("PM-ABCDE")).thenReturn(Optional.of(order));
         when(paymentRepository.findByOrderCodeOrderByCreatedAtDesc("PM-ABCDE")).thenReturn(List.of());
-        when(paymentGateway.createPayment(any())).thenReturn(
-                new PaymentGatewayResponse("FAKE-TX-1", "qr", "copy", Instant.now().plusSeconds(1800)));
-        when(paymentRepository.save(any(Payment.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(paymentMapper.toResponse(any(Payment.class))).thenReturn(mock(PaymentResponse.class));
+        when(chargeCreator.createNew(order)).thenReturn(created);
+        when(paymentMapper.toResponse(created)).thenReturn(mock(PaymentResponse.class));
 
         useCase.execute("PM-ABCDE");
 
-        ArgumentCaptor<Payment> captor = ArgumentCaptor.forClass(Payment.class);
-        verify(paymentRepository).save(captor.capture());
-        Payment saved = captor.getValue();
-        assertThat(saved.getOrderCode()).isEqualTo("PM-ABCDE");
-        assertThat(saved.getAmount()).isEqualByComparingTo(new BigDecimal("30.90"));
-        assertThat(saved.getStatus()).isEqualTo(PaymentStatus.PENDING);
-        assertThat(saved.getProviderTransactionId()).isEqualTo("FAKE-TX-1");
-        assertThat(saved.getPaymentId()).isNotBlank();
+        verify(chargeCreator).createNew(order);
+        verify(paymentMapper).toResponse(created);
     }
 
     @Test
     void returnsExistingActivePaymentInsteadOfCreatingANewOne() {
-        Payment activePayment = Payment.builder()
-                .paymentId("existing-id").orderCode("PM-ABCDE").status(PaymentStatus.PENDING).build();
+        Payment active = Payment.builder().paymentId("existing-id").orderCode("PM-ABCDE")
+                .status(PaymentStatus.PENDING).providerTransactionId("ORD-1").build();
         when(orderRepository.findByOrderCode("PM-ABCDE")).thenReturn(Optional.of(order));
-        when(paymentRepository.findByOrderCodeOrderByCreatedAtDesc("PM-ABCDE")).thenReturn(List.of(activePayment));
-        when(paymentMapper.toResponse(activePayment)).thenReturn(mock(PaymentResponse.class));
+        when(paymentRepository.findByOrderCodeOrderByCreatedAtDesc("PM-ABCDE")).thenReturn(List.of(active));
+        when(paymentMapper.toResponse(active)).thenReturn(mock(PaymentResponse.class));
 
         useCase.execute("PM-ABCDE");
 
-        verify(paymentRepository, never()).save(any());
-        verifyNoInteractions(paymentGateway);
+        verify(chargeCreator, never()).createNew(any(Order.class));
+        verify(chargeCreator, never()).resume(any(Payment.class));
     }
 
     @Test
     void ignoresTerminalPaymentsWhenCheckingForActiveAttempt() {
-        Payment failedPayment = Payment.builder()
-                .paymentId("old-id").orderCode("PM-ABCDE").status(PaymentStatus.FAILED).build();
+        Payment failed = attempt("old-id", PaymentStatus.FAILED);
+        Payment created = attempt("new-id", PaymentStatus.PENDING);
         when(orderRepository.findByOrderCode("PM-ABCDE")).thenReturn(Optional.of(order));
-        when(paymentRepository.findByOrderCodeOrderByCreatedAtDesc("PM-ABCDE")).thenReturn(List.of(failedPayment));
-        when(paymentGateway.createPayment(any())).thenReturn(
-                new PaymentGatewayResponse("FAKE-TX-2", "qr", "copy", Instant.now().plusSeconds(1800)));
-        when(paymentRepository.save(any(Payment.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(paymentMapper.toResponse(any(Payment.class))).thenReturn(mock(PaymentResponse.class));
+        when(paymentRepository.findByOrderCodeOrderByCreatedAtDesc("PM-ABCDE")).thenReturn(List.of(failed));
+        when(chargeCreator.createNew(order)).thenReturn(created);
+        when(paymentMapper.toResponse(created)).thenReturn(mock(PaymentResponse.class));
 
         useCase.execute("PM-ABCDE");
 
-        verify(paymentRepository).save(any(Payment.class));
+        verify(chargeCreator).createNew(order);
     }
 
     @Test
-    void recoversFromConcurrentCreationRaceByReturningTheWinningAttempt() {
-        Payment concurrentWinner = Payment.builder()
-                .paymentId("winner-id").orderCode("PM-ABCDE").status(PaymentStatus.PENDING).build();
+    void returnsTheWinningAttemptWhenAConcurrentCreationWonTheReservation() {
+        Payment winner = attempt("winner-id", PaymentStatus.PENDING);
         when(orderRepository.findByOrderCode("PM-ABCDE")).thenReturn(Optional.of(order));
-        // Primeira checagem: nenhum ativo (janela de corrida)
-        // Segunda checagem (após DuplicateKeyException): o vencedor da corrida
-        when(paymentRepository.findByOrderCodeOrderByCreatedAtDesc("PM-ABCDE"))
-                .thenReturn(List.of())
-                .thenReturn(List.of(concurrentWinner));
-        when(paymentGateway.createPayment(any())).thenReturn(
-                new PaymentGatewayResponse("FAKE-TX-3", "qr", "copy", Instant.now().plusSeconds(1800)));
-        when(paymentRepository.save(any(Payment.class))).thenThrow(new DuplicateKeyException("order_code_active_unique"));
-        when(paymentMapper.toResponse(concurrentWinner)).thenReturn(mock(PaymentResponse.class));
+        when(paymentRepository.findByOrderCodeOrderByCreatedAtDesc("PM-ABCDE")).thenReturn(List.of());
+        when(chargeCreator.createNew(order)).thenReturn(winner);
+        when(paymentMapper.toResponse(winner)).thenReturn(mock(PaymentResponse.class));
 
         useCase.execute("PM-ABCDE");
 
-        verify(paymentMapper).toResponse(concurrentWinner);
+        verify(paymentMapper).toResponse(winner);
+    }
+
+    @Test
+    void anUnresolvedReservationIsResumedAndNeverReplacedByAnotherAttempt() {
+        Payment reservation = attempt("reserved-id", PaymentStatus.CREATED);
+        Payment resumed = attempt("reserved-id", PaymentStatus.PENDING);
+        when(orderRepository.findByOrderCode("PM-ABCDE")).thenReturn(Optional.of(order));
+        when(paymentRepository.findByOrderCodeOrderByCreatedAtDesc("PM-ABCDE")).thenReturn(List.of(reservation));
+        when(chargeCreator.resume(reservation)).thenReturn(resumed);
+        when(paymentMapper.toResponse(resumed)).thenReturn(mock(PaymentResponse.class));
+
+        useCase.execute("PM-ABCDE");
+
+        verify(chargeCreator).resume(reservation);
+        verify(chargeCreator, never()).createNew(any(Order.class));
+        verifyNoInteractions(reconciliationService);
+    }
+
+    @Test
+    void anAttemptWithAnOpenExtraChargeBlocksANewChargeEvenWhenItIsTerminal() {
+        Payment ended = Payment.builder().paymentId("p1").orderCode("PM-ABCDE").status(PaymentStatus.CANCELLED)
+                .providerTransactionId("X")
+                .orphanCharges(List.of(OrphanCharge.builder().providerTransactionId("Y").build())).build();
+        when(orderRepository.findByOrderCode("PM-ABCDE")).thenReturn(Optional.of(order));
+        when(paymentRepository.findByOrderCodeOrderByCreatedAtDesc("PM-ABCDE")).thenReturn(List.of(ended));
+
+        assertThatThrownBy(() -> useCase.execute("PM-ABCDE")).isInstanceOf(PaymentNotAllowedException.class);
+
+        verify(reconciliationService).reconcile(ended);
+        verify(chargeCreator, never()).createNew(any(Order.class));
+    }
+
+    @Test
+    void anAttemptWithAPendingInterventionBlocksANewCharge() {
+        Payment flagged = Payment.builder().paymentId("p1").orderCode("PM-ABCDE").status(PaymentStatus.EXPIRED)
+                .interventionReason(InterventionReason.ORPHAN_CHARGE_APPROVED).build();
+        when(orderRepository.findByOrderCode("PM-ABCDE")).thenReturn(Optional.of(order));
+        when(paymentRepository.findByOrderCodeOrderByCreatedAtDesc("PM-ABCDE")).thenReturn(List.of(flagged));
+
+        assertThatThrownBy(() -> useCase.execute("PM-ABCDE")).isInstanceOf(PaymentNotAllowedException.class);
+
+        verify(chargeCreator, never()).createNew(any(Order.class));
+    }
+
+    @Test
+    void anExtraChargeThatReconciliationConfirmedAsEndedNoLongerBlocks() {
+        Payment blocked = Payment.builder().paymentId("p1").orderCode("PM-ABCDE").status(PaymentStatus.CANCELLED)
+                .providerTransactionId("X")
+                .orphanCharges(List.of(OrphanCharge.builder().providerTransactionId("Y").build())).build();
+        Payment settled = Payment.builder().paymentId("p1").orderCode("PM-ABCDE").status(PaymentStatus.CANCELLED)
+                .providerTransactionId("X")
+                .orphanCharges(List.of(OrphanCharge.builder().providerTransactionId("Y")
+                        .lastKnownState(com.pedacinhodemaria.modules.payment.domain.PaymentEventType.PAYMENT_CANCELLED).build()))
+                .build();
+        Payment created = attempt("new-id", PaymentStatus.PENDING);
+        when(orderRepository.findByOrderCode("PM-ABCDE")).thenReturn(Optional.of(order));
+        when(paymentRepository.findByOrderCodeOrderByCreatedAtDesc("PM-ABCDE"))
+                .thenReturn(List.of(blocked), List.of(settled));
+        when(chargeCreator.createNew(order)).thenReturn(created);
+        when(paymentMapper.toResponse(created)).thenReturn(mock(PaymentResponse.class));
+
+        useCase.execute("PM-ABCDE");
+
+        verify(chargeCreator).createNew(order);
+    }
+
+    @Test
+    void anEndedAttemptThatNeededMoreThanOneProviderCallBlocksANewChargeUntilReviewed() {
+        Payment ended = Payment.builder().paymentId("p1").orderCode("PM-ABCDE").status(PaymentStatus.EXPIRED)
+                .providerTransactionId("X").creationAttempts(2).build();
+        when(orderRepository.findByOrderCode("PM-ABCDE")).thenReturn(Optional.of(order));
+        when(paymentRepository.findByOrderCodeOrderByCreatedAtDesc("PM-ABCDE")).thenReturn(List.of(ended));
+
+        assertThatThrownBy(() -> useCase.execute("PM-ABCDE")).isInstanceOf(PaymentNotAllowedException.class);
+
+        verify(chargeCreator, never()).createNew(any(Order.class));
+    }
+
+    @Test
+    void aPaidAttemptIsReturnedEvenWhenAnotherAttemptHasAPendingInterventionOrExtraCharge() {
+        Payment paid = Payment.builder().paymentId("p1").orderCode("PM-ABCDE").status(PaymentStatus.PAID)
+                .providerTransactionId("X").interventionReason(InterventionReason.ORPHAN_CHARGE_APPROVED).build();
+        when(orderRepository.findByOrderCode("PM-ABCDE")).thenReturn(Optional.of(order));
+        when(paymentRepository.findByOrderCodeOrderByCreatedAtDesc("PM-ABCDE")).thenReturn(List.of(paid));
+        when(paymentMapper.toResponse(paid)).thenReturn(mock(PaymentResponse.class));
+
+        useCase.execute("PM-ABCDE");
+
+        verify(paymentMapper).toResponse(paid);
+        verify(chargeCreator, never()).createNew(any(Order.class));
+        verify(chargeCreator, never()).resume(any(Payment.class));
     }
 }

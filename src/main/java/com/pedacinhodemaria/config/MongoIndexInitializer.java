@@ -11,6 +11,7 @@ import org.springframework.data.mongodb.core.index.Index;
 import org.springframework.data.mongodb.core.index.IndexOperations;
 import org.springframework.data.mongodb.core.index.PartialIndexFilter;
 import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -29,6 +30,7 @@ import java.util.List;
  * — não expomos endpoint nenhum agora porque ainda não existe tela de
  * admin que o justifique.
  */
+@Profile("!p4-ops")
 @Component
 @RequiredArgsConstructor
 @Slf4j

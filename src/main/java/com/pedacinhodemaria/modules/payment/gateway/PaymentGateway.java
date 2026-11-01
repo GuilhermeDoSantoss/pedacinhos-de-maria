@@ -15,6 +15,11 @@ public interface PaymentGateway {
      * a decisão financeira de encerrar a tentativa e criar outra com novo paymentId. Essa decisão pertence à
      * camada de aplicação, com evidência adicional. Qualquer outra exceção significa que a cobrança pode
      * existir e pode ser paga.
+     *
+     * request.paymentId() é também a chave de idempotência e é ESTÁVEL por reserva: a mesma reserva sempre
+     * envia o mesmo paymentId e o mesmo valor. Por quanto tempo o provedor retém essa chave para o PIX online
+     * não está comprovado; repetir a chamada depois desse prazo pode criar outra cobrança. Quem repete decide
+     * isso (ver PaymentCreationPolicy), nunca este adapter.
      */
     PaymentGatewayResponse createPayment(PaymentGatewayRequest request);
 
@@ -34,7 +39,7 @@ public interface PaymentGateway {
 
     /**
      * Nome do provider que esta implementação representa (ex.: "SANDBOX",
-     * "MERCADOPAGO") — usado por CreatePaymentUseCase para preencher
+     * "MERCADOPAGO") — usado por PaymentChargeCreator para preencher
      * Payment.provider.
      *
      * Existe para que o valor persistido nunca possa divergir de qual

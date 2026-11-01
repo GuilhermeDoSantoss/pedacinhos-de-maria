@@ -2,29 +2,21 @@ package com.pedacinhodemaria.modules.payment.service;
 
 import com.pedacinhodemaria.modules.order.domain.Order;
 import com.pedacinhodemaria.modules.order.domain.OrderStatus;
-import com.pedacinhodemaria.modules.order.domain.PaymentMethod;
 import com.pedacinhodemaria.modules.order.domain.PaymentMode;
 import com.pedacinhodemaria.modules.order.repository.OrderRepository;
 import com.pedacinhodemaria.modules.payment.domain.Payment;
 import com.pedacinhodemaria.modules.payment.domain.PaymentStatus;
 import com.pedacinhodemaria.modules.payment.dto.PaymentResponse;
-import com.pedacinhodemaria.modules.payment.gateway.PaymentGateway;
-import com.pedacinhodemaria.modules.payment.gateway.PaymentGatewayInvalidResponseException;
-import com.pedacinhodemaria.modules.payment.gateway.PaymentGatewayRequest;
-import com.pedacinhodemaria.modules.payment.gateway.PaymentGatewayResponse;
 import com.pedacinhodemaria.modules.payment.mapper.PaymentMapper;
 import com.pedacinhodemaria.modules.payment.repository.PaymentRepository;
 import com.pedacinhodemaria.shared.exception.OrderNotFoundException;
 import com.pedacinhodemaria.shared.exception.PaymentNotAllowedException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.UUID;
 
 /**
  * Cria uma tentativa de pagamento online (PIX) para um pedido, ou devolve a tentativa existente
@@ -41,16 +33,15 @@ import java.util.UUID;
  *    e o provedor ainda não confirmou o encerramento (cancelamento incerto), nada é devolvido nem criado: a
  *    cobrança antiga pode continuar pagável, e uma segunda cobrança a duplicaria.
  *
- * PRAZO: expiresAt é o prazo mostrado ao cliente e começa quando a cobrança está pronta: o menor entre a
- * validade informada pelo provedor e 5 minutos. Não é a validade da cobrança no provedor, que pode ser muito
- * maior, e passar dele não encerra nada: a tentativa só termina quando o provedor confirma (ver
- * PaymentReconciliationService). Aprovação confirmada depois do prazo continua sendo reconhecida.
+ * RESERVA ANTES DO PROVEDOR: a tentativa nasce CREATED, persistida, antes de qualquer chamada externa; a
+ * criação da cobrança, a posse da reserva, a chave de idempotência e a conclusão ficam em
+ * PaymentChargeCreator. Uma reserva ativa sem cobrança identificada (resultado desconhecido) nunca é
+ * substituída por outra: nem por timeout, nem por tempo, nem pela falta de providerTransactionId.
  *
- * COBRANÇA JÁ VENCIDA: se o provedor aceitar a cobrança mas devolvê-la com vencimento anterior ou igual ao
- * instante em que ficou pronta, ela é REGISTRADA e NÃO é entregue ao cliente. A ordem existe no provedor e
- * pode ser paga: abandoná-la sem registro, ou repetir o pedido com outra chave, deixaria uma cobrança sem dono.
- * Como qualquer tentativa ativa vencida, ela é encerrada pela reconciliação (cancelar e confirmar) antes de
- * qualquer nova cobrança.
+ * COBRANÇA EXTRA: uma tentativa com cobrança extra em aberto ou intervenção pendente (ver
+ * OrphanChargeNeutralizer) também bloqueia nova cobrança para o pedido.
+ *
+ * PRAZO e COBRANÇA JÁ VENCIDA: ver PaymentChargeCreator.
  *
  * Camada: application. Não conhece detalhes do provider por trás de PaymentGateway, nem AWS/HTTP.
  *
@@ -62,23 +53,18 @@ import java.util.UUID;
 @Slf4j
 public class CreatePaymentUseCase {
 
-    /** Janela operacional mostrada ao cliente. Não é a validade financeira da cobrança no provedor. */
-    private static final Duration CUSTOMER_WINDOW = Duration.ofMinutes(5);
-
     private static final String COUNTER_ORDER_MESSAGE = "Este pedido é pago no balcão e não aceita pagamento online.";
     private static final String NOT_WAITING_MESSAGE = "Este pedido não está mais aguardando pagamento.";
     private static final String REFUNDED_MESSAGE =
             "O pagamento deste pedido foi estornado. Procure o atendimento do restaurante.";
     private static final String CLOSING_PREVIOUS_MESSAGE =
             "Ainda estamos encerrando o PIX anterior. Aguarde alguns segundos e tente de novo.";
-    private static final String ALREADY_EXPIRED_MESSAGE =
-            "Não foi possível gerar um PIX válido agora. Tente novamente em instantes.";
 
     private final OrderRepository orderRepository;
     private final PaymentRepository paymentRepository;
-    private final PaymentGateway paymentGateway;
     private final PaymentMapper paymentMapper;
     private final PaymentReconciliationService reconciliationService;
+    private final PaymentChargeCreator chargeCreator;
 
     public PaymentResponse execute(String orderCode) {
         Order order = orderRepository.findByOrderCode(orderCode)
@@ -99,6 +85,10 @@ public class CreatePaymentUseCase {
 
         Payment active = firstActive(attempts);
         if (active != null) {
+            if (active.isReservationUnresolved()) {
+                log.info("Reserva sem cobrança identificada para o pedido {} — retomando sem abrir outra tentativa", orderCode);
+                return paymentMapper.toResponse(chargeCreator.resume(active));
+            }
             log.info("Pagamento ativo já existe para o pedido {} — reconciliando antes de decidir", orderCode);
             reconciliationService.reconcile(active);
 
@@ -109,6 +99,9 @@ public class CreatePaymentUseCase {
             }
             active = firstActive(attempts);
             if (active != null) {
+                if (active.isReservationUnresolved()) {
+                    return paymentMapper.toResponse(chargeCreator.resume(active));
+                }
                 if (active.isPastDeadline(Instant.now())) {
                     // O prazo do cliente acabou, mas o provedor não confirmou o encerramento: a cobrança pode
                     // seguir pagável. Não se devolve a antiga (já vencida na tela), não se cria outra e nada é
@@ -120,7 +113,24 @@ public class CreatePaymentUseCase {
             // O provedor confirmou que a tentativa anterior terminou: o pedido segue aguardando pagamento.
         }
 
-        return createNewAttempt(order, orderCode);
+        rejectWhileAnAttemptStillHasOpenCharges(attempts, orderCode);
+        return paymentMapper.toResponse(chargeCreator.createNew(order));
+    }
+
+    /**
+     * Cobrança extra em aberto ou intervenção pendente numa tentativa anterior: antes de rejeitar, tenta
+     * reconciliar uma vez; só segue se o provedor confirmou o encerramento e não há intervenção humana.
+     */
+    private void rejectWhileAnAttemptStillHasOpenCharges(List<Payment> attempts, String orderCode) {
+        List<Payment> blocking = attempts.stream().filter(Payment::blocksNewAttempt).toList();
+        if (blocking.isEmpty()) {
+            return;
+        }
+        blocking.forEach(reconciliationService::reconcile);
+        boolean stillBlocked = attemptsOf(orderCode).stream().anyMatch(Payment::blocksNewAttempt);
+        if (stillBlocked) {
+            throw reject(orderCode, "PREVIOUS_ATTEMPT_HAS_OPEN_CHARGE", PaymentChargeCreator.VERIFYING_MESSAGE);
+        }
     }
 
     /** PAID devolve a tentativa paga; REFUNDED impede a cobrança; sem nenhum dos dois devolve null. */
@@ -141,58 +151,8 @@ public class CreatePaymentUseCase {
         return new PaymentNotAllowedException(message);
     }
 
-    private PaymentResponse createNewAttempt(Order order, String orderCode) {
-        String paymentId = UUID.randomUUID().toString();
-        PaymentGatewayResponse gatewayResponse = paymentGateway.createPayment(
-                new PaymentGatewayRequest(paymentId, order.getTotalPrice()));
-
-        // A cobrança está pronta agora: é daqui que o cliente conta os 5 minutos (createdAt e o prazo partem
-        // do mesmo instante, então a tela vê exatamente a janela).
-        Instant now = Instant.now();
-        Payment payment = Payment.builder()
-                .paymentId(paymentId)
-                .orderCode(orderCode)
-                .paymentMethod(PaymentMethod.PIX)
-                .amount(order.getTotalPrice())
-                .status(PaymentStatus.PENDING)
-                .provider(paymentGateway.providerName())
-                .providerTransactionId(gatewayResponse.providerTransactionId())
-                .qrCode(gatewayResponse.qrCode())
-                .copyPaste(gatewayResponse.copyPaste())
-                .expiresAt(customerDeadline(gatewayResponse.expiresAt(), now))
-                .createdAt(now)
-                .updatedAt(now)
-                .build();
-
-        Payment saved = persistNewAttempt(payment, orderCode);
-        log.info("Pagamento {} criado para o pedido {} — valor: {}", saved.getPaymentId(), orderCode, saved.getAmount());
-
-        if (paymentId.equals(saved.getPaymentId()) && saved.isPastDeadline(now)) {
-            // A cobrança existe no provedor e já está registrada (a reconciliação a cancelará e confirmará),
-            // mas o cliente não recebe um PIX que nasceu vencido. Nenhuma outra cobrança é aberta aqui.
-            log.error("PAYMENT_CREATED_ALREADY_EXPIRED paymentId={} orderCode={} providerTransactionId={}",
-                    saved.getPaymentId(), orderCode, saved.getProviderTransactionId());
-            throw new PaymentGatewayInvalidResponseException(ALREADY_EXPIRED_MESSAGE);
-        }
-
-        return paymentMapper.toResponse(saved);
-    }
-
-    /**
-     * Prazo mostrado ao cliente: 5 minutos a partir de quando a cobrança ficou pronta, ou a validade do
-     * provedor, se ela terminar antes (a cobrança não pode valer além do que o provedor aceita).
-     */
-    static Instant customerDeadline(Instant providerExpiry, Instant readyAt) {
-        Instant window = readyAt.plus(CUSTOMER_WINDOW);
-        return providerExpiry == null || providerExpiry.isAfter(window) ? window : providerExpiry;
-    }
-
     private List<Payment> attemptsOf(String orderCode) {
         return paymentRepository.findByOrderCodeOrderByCreatedAtDesc(orderCode);
-    }
-
-    private Payment findActivePayment(String orderCode) {
-        return firstActive(attemptsOf(orderCode));
     }
 
     private static Payment firstActive(List<Payment> attempts) {
@@ -207,30 +167,5 @@ public class CreatePaymentUseCase {
                 .filter(attempt -> attempt.getStatus() == status)
                 .findFirst()
                 .orElse(null);
-    }
-
-    /**
-     * O índice único parcial (order_code_active_unique, ver
-     * MongoIndexInitializer) é a garantia real contra duas criações
-     * concorrentes — a checagem acima (firstActive) fecha a janela na
-     * maioria dos casos, mas não elimina a corrida entre "checar" e
-     * "salvar". Se o índice rejeitar por já existir um ativo (corrida
-     * perdida), buscamos e devolvemos o que o outro request criou, em vez
-     * de propagar erro ao cliente.
-     */
-    private Payment persistNewAttempt(Payment payment, String orderCode) {
-        try {
-            return paymentRepository.save(payment);
-        } catch (DuplicateKeyException ex) {
-            log.warn("Corrida na criação de pagamento para o pedido {} — devolvendo tentativa concorrente", orderCode);
-            Payment concurrent = findActivePayment(orderCode);
-            if (concurrent == null) {
-                // Situação extremamente improvável (a corrida que causou o
-                // DuplicateKeyException já teria deixado um ativo) — não
-                // escondemos o erro original se isso acontecer.
-                throw ex;
-            }
-            return concurrent;
-        }
     }
 }

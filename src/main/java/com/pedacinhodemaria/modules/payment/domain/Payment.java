@@ -106,7 +106,218 @@ public class Payment {
 
     private Instant updatedAt;
 
+    /**
+     * Instante em que a cobrança ficou pronta para o cliente (QR/copia e cola disponíveis). A janela
+     * operacional de 5 minutos conta daqui, e não de createdAt, que é o instante da reserva. Ausente em
+     * documentos anteriores à reserva prévia e enquanto a cobrança não está pronta.
+     */
+    @Field("ready_at")
+    private Instant readyAt;
+
+    /** Identifica a execução que detém o direito de chamar o provedor para esta reserva. */
+    @Field("creation_claim_token")
+    private String creationClaimToken;
+
+    /** Fim da posse acima. Vencida, outra execução PODE reivindicar, se a política de replay permitir. */
+    @Field("creation_claim_until")
+    private Instant creationClaimUntil;
+
+    /** Quantas vezes uma execução reivindicou esta reserva para chamar o provedor. */
+    @Field("creation_attempts")
+    @Builder.Default
+    private int creationAttempts = 0;
+
+    /** Primeira reivindicação; a janela de replay da chave de idempotência conta daqui. */
+    @Field("first_creation_attempt_at")
+    private Instant firstCreationAttemptAt;
+
+    /**
+     * Cobranças do provedor, ligadas a esta tentativa, que NÃO são a cobrança principal
+     * (providerTransactionId): resultado de uma execução superada. Nunca são descartadas por tempo.
+     */
+    @Field("orphan_charges")
+    @Builder.Default
+    private List<OrphanCharge> orphanCharges = new ArrayList<>();
+
+    /** Preenchido quando só um humano pode encerrar a situação financeira. Nunca é limpo automaticamente. */
+    @Field("intervention_reason")
+    private InterventionReason interventionReason;
+
+    /**
+     * Verdadeiro quando a reserva saiu de CREATED (adoção ou encerramento manual) enquanto uma execução
+     * ainda detinha a posse, isto é, quando uma chamada ao provedor pode estar em andamento ou ter morrido
+     * sem registrar o resultado. Fica gravado na MESMA escrita que tirou a reserva de CREATED, então
+     * sobrevive a falhas de gravação posteriores e a reinicializações.
+     */
+    @Field("execution_unaccounted")
+    private boolean executionUnaccounted;
+
+    /** Quando, e com qual evidência, uma pessoa revisou a tentativa e liberou o bloqueio por revisão. */
+    @Field("human_reviewed_at")
+    private Instant humanReviewedAt;
+
+    @Field("human_review_evidence")
+    private String humanReviewEvidence;
+
+    /**
+     * Versão do documento. Todo escritor (replace de evento, atualização atômica de reserva, mutação de
+     * órfãs) a incrementa, e todo replace condicional a confere: é o que impede um replace de apagar
+     * campos que outra escrita acabou de gravar. Ausente (0) em documentos antigos.
+     */
+    @Builder.Default
+    private long revision = 0L;
+
     // ---------- Comportamento de domínio ----------
+
+    /**
+     * Cria a reserva: a tentativa nasce CREATED, antes de qualquer chamada ao provedor, com o valor
+     * financeiro congelado. paymentId é também a chave de idempotência enviada ao provedor.
+     */
+    public static Payment reserve(String paymentId, String orderCode, BigDecimal amount, String provider, Instant now) {
+        return Payment.builder()
+                .paymentId(paymentId)
+                .orderCode(orderCode)
+                .paymentMethod(PaymentMethod.PIX)
+                .amount(amount)
+                .status(PaymentStatus.CREATED)
+                .provider(provider)
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+    }
+
+    /** Reserva sem cobrança identificada no provedor: o resultado da criação é desconhecido. */
+    public boolean isReservationUnresolved() {
+        return status == PaymentStatus.CREATED && (providerTransactionId == null || providerTransactionId.isBlank());
+    }
+
+    /** Cobranças extras ainda não confirmadas como encerradas pelo provedor (a principal nunca entra). */
+    public List<OrphanCharge> pendingOrphans() {
+        if (orphanCharges == null) {
+            return List.of();
+        }
+        return orphanCharges.stream()
+                .filter(orphan -> !orphan.isSettled())
+                .filter(orphan -> !orphan.getProviderTransactionId().equals(providerTransactionId))
+                .toList();
+    }
+
+    public boolean hasUnresolvedOrphans() {
+        return !pendingOrphans().isEmpty();
+    }
+
+    /**
+     * Revisão humana pendente, derivada só de fatos já gravados: mais de uma execução chamou o provedor para
+     * esta tentativa (cada uma pode ter criado uma cobrança que ninguém registrou) ou uma execução ficou sem
+     * contabilizar quando a reserva saiu de CREATED. Não depende de nenhuma gravação posterior ter dado certo.
+     */
+    public boolean needsHumanReview() {
+        return (creationAttempts > 1 || executionUnaccounted) && humanReviewedAt == null;
+    }
+
+    /**
+     * Nenhuma nova tentativa pode ser aberta enquanto houver cobrança extra em aberto, intervenção pendente
+     * ou revisão humana pendente.
+     */
+    public boolean blocksNewAttempt() {
+        return interventionReason != null || hasUnresolvedOrphans() || needsHumanReview();
+    }
+
+    /**
+     * Revisão humana: depois de verificar no provedor todas as cobranças ligadas à referência, uma pessoa
+     * libera o bloqueio por revisão e a intervenção. Cobranças extras ainda abertas continuam bloqueando até o
+     * provedor confirmar o encerramento delas; nenhum estado do provedor é presumido aqui.
+     */
+    public void acknowledgeReview(String evidenceReference, Instant now) {
+        if (evidenceReference == null || evidenceReference.isBlank()) {
+            throw new IllegalArgumentException("A referência da evidência é obrigatória");
+        }
+        this.humanReviewedAt = now;
+        this.humanReviewEvidence = evidenceReference;
+        this.interventionReason = null;
+        touch(now);
+    }
+
+    /**
+     * Registra uma cobrança do provedor que não é a principal. Idempotente. Uma cobrança igual à principal
+     * não é extra e é ignorada.
+     *
+     * @return true se a lista mudou
+     */
+    public boolean addOrphanCandidate(String chargeId, Instant now) {
+        if (chargeId == null || chargeId.isBlank() || chargeId.equals(providerTransactionId) || hasOrphan(chargeId)) {
+            return false;
+        }
+        ensureOrphanList().add(OrphanCharge.builder().providerTransactionId(chargeId).detectedAt(now).build());
+        touch(now);
+        return true;
+    }
+
+    /** Guarda o último estado do provedor para a cobrança extra; só uma cobrança já registrada é alterada. */
+    public void recordOrphanState(String chargeId, PaymentEventType state, Instant now) {
+        List<OrphanCharge> orphans = ensureOrphanList();
+        for (int i = 0; i < orphans.size(); i++) {
+            OrphanCharge orphan = orphans.get(i);
+            if (orphan.getProviderTransactionId().equals(chargeId)) {
+                orphans.set(i, orphan.toBuilder().lastKnownState(state).lastCheckedAt(now).build());
+                touch(now);
+                return;
+            }
+        }
+    }
+
+    /** O primeiro motivo vence: um motivo posterior nunca esconde o original. */
+    public void flagIntervention(InterventionReason reason, Instant now) {
+        if (interventionReason == null) {
+            interventionReason = reason;
+            touch(now);
+        }
+    }
+
+    /**
+     * Encerramento manual de uma reserva ambígua, depois que uma pessoa verificou no provedor que nenhuma
+     * cobrança existe para esta referência. Não é decisão de tempo nem de ausência de identificador: exige
+     * uma referência de evidência e uma reserva que ninguém esteja tentando criar neste momento.
+     */
+    public void closeAmbiguousReservation(String evidenceReference, Instant now) {
+        if (evidenceReference == null || evidenceReference.isBlank()) {
+            throw new IllegalArgumentException("A referência da evidência é obrigatória");
+        }
+        if (!isReservationUnresolved()) {
+            throw new IllegalStateException("Só uma reserva sem cobrança identificada pode ser encerrada manualmente");
+        }
+        if (creationClaimUntil != null && creationClaimUntil.isAfter(now)) {
+            throw new IllegalStateException("A reserva ainda está sendo criada junto ao provedor");
+        }
+        apply(PaymentEvent.builder()
+                .providerEventId("manual-closure:" + evidenceReference)
+                .type(PaymentEventType.PAYMENT_CANCELLED)
+                .occurredAt(now)
+                .receivedAt(now)
+                .build());
+        if (creationClaimToken != null) {
+            this.executionUnaccounted = true;
+        }
+        this.creationClaimToken = null;
+        this.creationClaimUntil = null;
+    }
+
+    private boolean hasOrphan(String chargeId) {
+        return orphanCharges != null
+                && orphanCharges.stream().anyMatch(orphan -> orphan.getProviderTransactionId().equals(chargeId));
+    }
+
+    private List<OrphanCharge> ensureOrphanList() {
+        if (orphanCharges == null) {
+            orphanCharges = new ArrayList<>();
+        }
+        return orphanCharges;
+    }
+
+    private void touch(Instant now) {
+        this.updatedAt = now;
+        this.revision++;
+    }
 
     /**
      * Único ponto de mutação de estado do Payment. Nunca chamar
@@ -123,6 +334,14 @@ public class Payment {
      *         fazer a seguir com base nele.
      */
     public ApplyEventResult apply(PaymentEvent event) {
+        ApplyEventResult result = applyEvent(event);
+        if (result != ApplyEventResult.DUPLICATE) {
+            this.revision++;
+        }
+        return result;
+    }
+
+    private ApplyEventResult applyEvent(PaymentEvent event) {
         if (hasProcessedEvent(event.getProviderEventId())) {
             return ApplyEventResult.DUPLICATE;
         }

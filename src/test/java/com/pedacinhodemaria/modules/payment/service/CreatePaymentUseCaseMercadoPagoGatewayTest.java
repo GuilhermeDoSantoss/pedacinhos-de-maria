@@ -12,6 +12,8 @@ import com.pedacinhodemaria.modules.payment.gateway.MercadoPagoPaymentGateway;
 import com.pedacinhodemaria.modules.payment.gateway.PaymentGatewayAuthenticationException;
 import com.pedacinhodemaria.modules.payment.mapper.PaymentMapper;
 import com.pedacinhodemaria.modules.payment.repository.PaymentRepository;
+import com.pedacinhodemaria.modules.payment.support.InMemoryPaymentReservationRepository;
+import com.pedacinhodemaria.modules.payment.support.MutableClock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.http.client.MockClientHttpRequest;
@@ -55,6 +57,8 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
     private OrderRepository orderRepository;
     private PaymentRepository paymentRepository;
     private PaymentMapper paymentMapper;
+    private InMemoryPaymentReservationRepository reservations;
+    private MutableClock clock;
     private MockRestServiceServer mockServer;
     private CreatePaymentUseCase useCase;
 
@@ -70,8 +74,13 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
         // já está ligado ao mock quando o construtor chama .baseUrl(...).build().
         MercadoPagoPaymentGateway realGateway = new MercadoPagoPaymentGateway(builder, BASE_URL, TOKEN);
 
-        useCase = new CreatePaymentUseCase(orderRepository, paymentRepository, realGateway, paymentMapper,
-                org.mockito.Mockito.mock(PaymentReconciliationService.class));
+        reservations = new InMemoryPaymentReservationRepository();
+        clock = new MutableClock(Instant.now());
+        PaymentCreationPolicy policy = new PaymentCreationPolicy(Duration.ofSeconds(45), Duration.ZERO);
+        PaymentChargeCreator chargeCreator = new PaymentChargeCreator(reservations, realGateway,
+                new OrphanChargeNeutralizer(realGateway, reservations, clock), policy, clock);
+        useCase = new CreatePaymentUseCase(orderRepository, paymentRepository, paymentMapper,
+                org.mockito.Mockito.mock(PaymentReconciliationService.class), chargeCreator);
 
         Order order = Order.builder()
                 .orderCode(ORDER_CODE)
@@ -81,7 +90,6 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
                 .build();
         when(orderRepository.findByOrderCode(ORDER_CODE)).thenReturn(Optional.of(order));
         when(paymentRepository.findByOrderCodeOrderByCreatedAtDesc(ORDER_CODE)).thenReturn(List.of());
-        when(paymentRepository.save(any(Payment.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(paymentMapper.toResponse(any(Payment.class))).thenAnswer(invocation -> {
             Payment p = invocation.getArgument(0);
             return new PaymentResponse(p.getPaymentId(), p.getOrderCode(), p.getPaymentMethod(), p.getAmount(),
@@ -97,9 +105,7 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
 
         useCase.execute(ORDER_CODE);
 
-        var captor = org.mockito.ArgumentCaptor.forClass(Payment.class);
-        verify(paymentRepository).save(captor.capture());
-        Payment saved = captor.getValue();
+        Payment saved = savedPayment();
 
         assertThat(saved.getProviderTransactionId()).isEqualTo("ORD01example");
         assertThat(saved.getCopyPaste()).isEqualTo("00020126copiaecola");
@@ -119,7 +125,7 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
         useCase.execute(ORDER_CODE);
 
         Payment saved = savedPayment();
-        assertThat(Duration.between(saved.getCreatedAt(), saved.getExpiresAt())).isEqualTo(Duration.ofMinutes(5));
+        assertThat(Duration.between(saved.getReadyAt(), saved.getExpiresAt())).isEqualTo(Duration.ofMinutes(5));
         assertThat(saved.getExpiresAt()).isBefore(providerExpiry);
 
         mockServer.verify();
@@ -145,10 +151,7 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
 
         useCase.execute(ORDER_CODE);
 
-        var captor = org.mockito.ArgumentCaptor.forClass(Payment.class);
-        verify(paymentRepository).save(captor.capture());
-
-        assertThat(captor.getValue().getProvider()).isEqualTo("MERCADOPAGO");
+        assertThat(savedPayment().getProvider()).isEqualTo("MERCADOPAGO");
     }
 
     @Test
@@ -167,9 +170,7 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
 
         useCase.execute(ORDER_CODE);
 
-        var captor = org.mockito.ArgumentCaptor.forClass(Payment.class);
-        verify(paymentRepository).save(captor.capture());
-        String persistedPaymentId = captor.getValue().getPaymentId();
+        String persistedPaymentId = savedPayment().getPaymentId();
 
         assertThat(capturedIdempotencyKey.get()).isNotBlank();
         assertThat(capturedExternalReference.get()).isNotBlank();
@@ -186,13 +187,15 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
         assertThatThrownBy(() -> useCase.execute(ORDER_CODE))
                 .isInstanceOf(PaymentGatewayAuthenticationException.class);
 
-        verify(paymentRepository, never()).save(any(Payment.class));
+        // A reserva já existia antes da chamada e a falha não prova ausência de cobrança: segue CREATED, sem outra tentativa.
+        assertThat(reservations.all()).hasSize(1);
+        assertThat(savedPayment().getStatus()).isEqualTo(com.pedacinhodemaria.modules.payment.domain.PaymentStatus.CREATED);
+        assertThat(savedPayment().getProviderTransactionId()).isNull();
     }
 
     private Payment savedPayment() {
-        var captor = org.mockito.ArgumentCaptor.forClass(Payment.class);
-        verify(paymentRepository).save(captor.capture());
-        return captor.getValue();
+        assertThat(reservations.all()).hasSize(1);
+        return reservations.all().get(0);
     }
 
     /** Instante no futuro, em milissegundos: é a precisão que o provedor devolve e que o adaptador lê. */

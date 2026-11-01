@@ -35,6 +35,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * app.payment.fake.approve-after-seconds seja > 0 (demonstração local): aí são
  * aprovadas depois desse tempo. O padrão 0 nunca aprova, para um deploy
  * esquecido neste gateway jamais liberar pedidos sem pagamento.
+ *
+ * Idempotente como o provedor real: repetir createPayment com o mesmo paymentId (a chave de idempotência)
+ * devolve a MESMA cobrança, sem criar outra; a mesma chave com outro valor é um conflito, como no
+ * provedor. Aqui a chave nunca expira, o que NÃO descreve o provedor real (retenção não comprovada).
  */
 @Component
 @ConditionalOnProperty(name = "app.payment.provider", havingValue = "fake", matchIfMissing = true)
@@ -43,10 +47,12 @@ public class FakePaymentGateway implements PaymentGateway {
 
     private static final int EXPIRATION_MINUTES = 30;
 
-    private record FakeCharge(String paymentId, BigDecimal amount, Instant createdAt) {
+    private record FakeCharge(String transactionId, String paymentId, BigDecimal amount, String qrCode,
+                              Instant createdAt, Instant expiresAt) {
     }
 
     private final Map<String, FakeCharge> charges = new ConcurrentHashMap<>();
+    private final Map<String, FakeCharge> chargesByIdempotencyKey = new ConcurrentHashMap<>();
     private final Set<String> cancelledCharges = ConcurrentHashMap.newKeySet();
 
     @Value("${app.payment.fake.approve-after-seconds:0}")
@@ -62,12 +68,20 @@ public class FakePaymentGateway implements PaymentGateway {
 
     @Override
     public PaymentGatewayResponse createPayment(PaymentGatewayRequest request) {
-        String fakeTransactionId = "FAKE-" + UUID.randomUUID();
-        String fakeQrCode = "00020126FAKE-PIX-" + request.paymentId();
-        Instant now = Instant.now();
-        charges.put(fakeTransactionId, new FakeCharge(request.paymentId(), request.amount(), now));
-        return new PaymentGatewayResponse(fakeTransactionId, fakeQrCode, fakeQrCode,
-                now.plus(EXPIRATION_MINUTES, ChronoUnit.MINUTES));
+        FakeCharge charge = chargesByIdempotencyKey.compute(request.paymentId(), (key, existing) -> {
+            if (existing == null) {
+                Instant now = Instant.now();
+                FakeCharge created = new FakeCharge("FAKE-" + UUID.randomUUID(), request.paymentId(), request.amount(),
+                        "00020126FAKE-PIX-" + request.paymentId(), now, now.plus(EXPIRATION_MINUTES, ChronoUnit.MINUTES));
+                charges.put(created.transactionId(), created);
+                return created;
+            }
+            if (existing.amount().compareTo(request.amount()) != 0) {
+                throw new PaymentGatewayConflictException("Chave de idempotência já usada com outro valor");
+            }
+            return existing;
+        });
+        return new PaymentGatewayResponse(charge.transactionId(), charge.qrCode(), charge.qrCode(), charge.expiresAt());
     }
 
     @Override

@@ -9,6 +9,7 @@ import com.pedacinhodemaria.modules.payment.domain.PaymentStatus;
 import com.pedacinhodemaria.modules.payment.gateway.PaymentGateway;
 import com.pedacinhodemaria.modules.payment.gateway.PaymentGatewayStatus;
 import com.pedacinhodemaria.modules.payment.repository.PaymentRepository;
+import com.pedacinhodemaria.modules.payment.repository.PaymentVersionGuard;
 import com.pedacinhodemaria.shared.exception.PaymentConcurrencyException;
 import com.pedacinhodemaria.shared.exception.PaymentNotFoundException;
 import com.pedacinhodemaria.shared.exception.PaymentVerificationException;
@@ -42,9 +43,21 @@ import java.util.Set;
  * substituído se ainda tiver o MESMO status E o MESMO número de eventos registrados da leitura. O status
  * sozinho não basta: dois eventos diferentes (ex.: duas aprovações com ids distintos, ou um evento
  * ignorado e outro aplicado) mantêm o status e um sobrescreveria o outro. Como cada evento tratado é
- * acrescentado a `events` e a lista só cresce, o tamanho funciona como versão, sem campo novo e sem
- * alterar documentos existentes. Se outra escrita ganhou a corrida, o replace não casa (null) e o método
- * relê e retenta, no máximo MAX_ATTEMPTS vezes.
+ * acrescentado a `events` e a lista só cresce, o tamanho funciona como versão para eventos. Outros
+ * escritores do mesmo documento (reserva atômica, cobranças extras, intervenção) não acrescentam eventos,
+ * então o replace também confere `revision`, que todo escritor incrementa: sem isso um replace apagaria
+ * o que essas escritas acabaram de gravar. Se outra escrita ganhou a corrida, o replace não casa (null) e
+ * o método relê e retenta, no máximo MAX_ATTEMPTS vezes.
+ *
+ * POLÍTICA DE LIBERAÇÃO DO PEDIDO: o pedido é liberado quando a cobrança PRINCIPAL está PAID, confirmada pelo
+ * provedor, e não está reviewRequired. Cobranças extras, intervenção (interventionReason) e revisão humana
+ * pendente (needsHumanReview) só impedem abrir uma NOVA cobrança (Payment.blocksNewAttempt); nunca seguram
+ * um pedido já pago. Uma cobrança extra aprovada com a principal não paga NÃO libera o pedido: exige decisão
+ * humana (estorno ou liberação manual), porque só a cobrança principal passa pela verificação autoritativa.
+ *
+ * RESERVA AINDA NÃO CONCLUÍDA: um evento para um Payment em CREATED sem providerTransactionId não pode ser
+ * confirmado junto ao provedor (não há o que consultar) nem aplicado. Vira PaymentVerificationException
+ * (409) e a Consumer reentrega; quando a reserva concluir, o mesmo evento é aplicado normalmente.
  */
 @Service
 @RequiredArgsConstructor
@@ -63,6 +76,7 @@ public class ProcessPaymentEventUseCase {
 
     public ApplyEventResult execute(String paymentId, PaymentEvent event) {
         Payment payment = findPayment(paymentId);
+        rejectWhileReservationIsUnresolved(payment, event);
         if (requiresProviderConfirmation(payment, event)) {
             verifyWithProvider(payment, event.getType());
         }
@@ -70,11 +84,14 @@ public class ProcessPaymentEventUseCase {
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             PaymentStatus statusBeforeApply = payment.getStatus();
             int eventsBeforeApply = payment.getEvents().size();
+            long revisionBeforeApply = payment.getRevision();
             ApplyEventResult result = payment.apply(event);
 
-            Query query = Query.query(Criteria.where("paymentId").is(paymentId)
-                    .and("status").is(statusBeforeApply)
-                    .and("events").size(eventsBeforeApply));
+            Query query = Query.query(new Criteria().andOperator(
+                    Criteria.where("paymentId").is(paymentId)
+                            .and("status").is(statusBeforeApply)
+                            .and("events").size(eventsBeforeApply),
+                    PaymentVersionGuard.revisionIs(revisionBeforeApply)));
 
             if (mongoTemplate.findAndReplace(query, payment) != null) {
                 logResult(paymentId, event, result);
@@ -92,6 +109,14 @@ public class ProcessPaymentEventUseCase {
         log.warn("Não foi possível processar o evento {} do pagamento {} após {} tentativas — corrida persistente",
                 event.getProviderEventId(), paymentId, MAX_ATTEMPTS);
         throw new PaymentConcurrencyException(paymentId);
+    }
+
+    private void rejectWhileReservationIsUnresolved(Payment payment, PaymentEvent event) {
+        if (payment.isReservationUnresolved()) {
+            log.warn("PAYMENT_EVENT_BEFORE_RESERVATION_CONCLUDED paymentId={} eventType={} providerEventId={}",
+                    payment.getPaymentId(), event.getType(), event.getProviderEventId());
+            throw new PaymentVerificationException(payment.getPaymentId());
+        }
     }
 
     private Payment findPayment(String paymentId) {

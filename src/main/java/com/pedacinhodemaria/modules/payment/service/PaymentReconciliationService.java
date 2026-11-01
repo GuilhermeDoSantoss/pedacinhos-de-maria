@@ -34,6 +34,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * do webhook ({orderId}:{tipo}), então os dois caminhos se deduplicam. É chamado quando o cliente consulta
  * ou pede nova cobrança, sem agendador. Limita a uma ida ao provedor a cada 10 s por pagamento (memória
  * local, suficiente para uma instância) e nunca propaga falha: reconciliar é best effort.
+ *
+ * Cobranças extras (OrphanCharge) são reencaminhadas ao OrphanChargeNeutralizer, inclusive quando a
+ * tentativa principal já terminou: uma cobrança extra aberta continua pagável e bloqueia nova cobrança.
  */
 @Service
 @RequiredArgsConstructor
@@ -44,11 +47,13 @@ public class PaymentReconciliationService {
 
     private final PaymentGateway paymentGateway;
     private final ProcessPaymentEventUseCase processPaymentEventUseCase;
+    private final OrphanChargeNeutralizer orphanChargeNeutralizer;
 
     private final Map<String, Instant> lastCheckByPayment = new ConcurrentHashMap<>();
 
     public void reconcile(Payment payment) {
         Instant now = Instant.now();
+        resolveOrphansIfAny(payment, now);
         if (!payment.isActive() || !hasProviderReference(payment) || !acquireCheckSlot(payment.getPaymentId(), now)) {
             return;
         }
@@ -62,6 +67,13 @@ public class PaymentReconciliationService {
         } catch (PaymentGatewayException | PaymentVerificationException | PaymentConcurrencyException ex) {
             log.warn("PAYMENT_RECONCILE_FAILED paymentId={} reason={}", payment.getPaymentId(), ex.getClass().getSimpleName());
         }
+    }
+
+    private void resolveOrphansIfAny(Payment payment, Instant now) {
+        if (!payment.hasUnresolvedOrphans() || !acquireCheckSlot("orphans:" + payment.getPaymentId(), now)) {
+            return;
+        }
+        orphanChargeNeutralizer.resolvePending(payment);
     }
 
     private boolean hasProviderReference(Payment payment) {

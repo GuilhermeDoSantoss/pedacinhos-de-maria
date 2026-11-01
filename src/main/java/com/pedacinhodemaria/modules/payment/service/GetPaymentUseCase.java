@@ -22,12 +22,13 @@ public class GetPaymentUseCase {
     /**
      * Usado pelo cliente (polling) para consultar o pagamento mais recente do pedido, via orderCode.
      * Cada consulta também recupera o que o webhook ainda não entregou: reconcilia uma cobrança ativa
-     * com o provedor e, se o pagamento está PAID sem pendência de revisão, garante a confirmação do
+     * com o provedor (e reencaminha cobranças extras ainda em aberto) e, se o pagamento está PAID sem
+     * pendência de revisão, garante a confirmação do
      * pedido (idempotente), o que cura o caso "pago mas ainda não liberado".
      */
     public PaymentResponse getLatestByOrderCode(String orderCode) {
         Payment latest = latestAttempt(orderCode);
-        if (latest.isActive()) {
+        if (latest.isActive() || latest.hasUnresolvedOrphans()) {
             reconciliationService.reconcile(latest);
             latest = latestAttempt(orderCode);
         }
