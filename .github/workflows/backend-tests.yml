@@ -1,0 +1,92 @@
+name: Backend Tests (MongoDB descartável)
+
+# S35: único lugar onde contextos Spring completos (@Tag mongo-integration) rodam.
+# O MongoDB é um contêiner de serviço descartável em 127.0.0.1, sem autenticação, criado e destruído a cada job.
+# Este workflow não usa segredos, não conhece o Atlas e tem permissão somente de leitura.
+#
+# ATENÇÃO: -Dtest.excluded.groups= (usado abaixo) é EXCLUSIVO deste ambiente. Localmente a exclusão de
+# mongo-integration continua ativa por padrão e scripts/test-isolated.sh recusa esse argumento.
+#
+# Dois jobs independentes, cada um com o SEU MongoDB (nenhum estado compartilhado entre eles):
+#   - suite-completa: toda a suíte com a tag liberada, incluindo PedacinhoBackendApplicationTests.contextLoads;
+#   - reservation-it: PaymentReservationMongoIT, que o Surefire não seleciona sozinho (o nome termina em IT) e que
+#     só executa com -Dp4.mongo.uri (sem a propriedade os testes são ignorados e o verificador reprova).
+# O Maven devolve sucesso mesmo quando um teste não roda ou se declara ignorado, então cada job termina com
+# scripts/ci-verify-reports.py: falha se o relatório do teste esperado não existir, tiver 0 testes, falhas,
+# erros, testes ignorados, ou se o log do driver citar qualquer servidor diferente de 127.0.0.1.
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: suite-completa
+            maven_args: ""
+            verify_args: "--class com.pedacinhodemaria.PedacinhoBackendApplicationTests --require-log STARTUP_MONGO_INDEXES --require-connection"
+          - suite: reservation-it
+            # O IT exige -Dp4.mongo.uri (System.getProperty) e se ignora sem ela. Aponta SOMENTE para o MongoDB
+            # descartável deste job: 127.0.0.1:27017, sem credenciais, banco pt_test_* (o mesmo padrão do S35).
+            maven_args: "-Dtest=PaymentReservationMongoIT -Dp4.mongo.uri=mongodb://127.0.0.1:27017/pt_test_p4_reservation"
+            verify_args: "--class PaymentReservationMongoIT"
+
+    services:
+      mongo:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1}).ok' || exit 1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Garantir que nenhuma configuração de banco veio do ambiente
+        run: |
+          for name in MONGODB_URI SPRING_DATA_MONGODB_URI SPRING_DATA_MONGODB_HOST SPRING_PROFILES_ACTIVE; do
+            if [ -n "${!name+x}" ]; then
+              echo "::error::variável $name definida no ambiente do CI"
+              exit 1
+            fi
+          done
+
+      # A URI vem do pom (127.0.0.1, banco pt_test_*). failIfNoSpecifiedTests: -Dtest sem nenhuma classe
+      # correspondente falha em vez de passar em silêncio.
+      - name: Testes (${{ matrix.suite }})
+        run: mvn -B -ntp -Dtest.excluded.groups= -Dsurefire.failIfNoSpecifiedTests=true ${{ matrix.maven_args }} test
+
+      - name: Verificar que o teste esperado executou de fato
+        shell: bash
+        run: python3 scripts/ci-verify-reports.py ${{ matrix.verify_args }} | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar relatórios do Surefire
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-${{ matrix.suite }}
+          path: target/surefire-reports
+          retention-days: 7
+          if-no-files-found: warn
