@@ -14,6 +14,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.SimpleMongoClientDatabaseFactory;
 import org.springframework.data.mongodb.core.index.IndexInfo;
@@ -38,6 +39,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -134,6 +136,44 @@ class PaymentReservationMongoIT {
                 .filter(info -> info.getName().equals("order_code_active_unique")).findFirst().orElseThrow();
         assertThat(partial.isUnique()).isTrue();
         assertThat(partial.getPartialFilterExpression()).isNotBlank();
+    }
+
+    @Test
+    void aDuplicatePaymentIdIsNeverSwallowedAsIfItWereTheActiveAttemptOfTheOrder() {
+        repo.reserve(reservation("p1", "PM-ONL01"));
+
+        // mesmo paymentId para OUTRO pedido: a colisão é do paymentId; não pode virar "tentativa ativa do pedido"
+        assertThatThrownBy(() -> repo.reserve(reservation("p1", "PM-ONL02"))).isInstanceOf(DuplicateKeyException.class);
+        // mesmo paymentId e mesmo pedido: também é colisão do paymentId
+        assertThatThrownBy(() -> repo.reserve(reservation("p1", "PM-ONL01"))).isInstanceOf(DuplicateKeyException.class);
+
+        assertThat(template.findAll(Payment.class)).hasSize(1);
+        assertThat(repo.findByPaymentId("p1").orElseThrow().getOrderCode()).isEqualTo("PM-ONL01");
+    }
+
+    @Test
+    void theRecoveryQueriesSelectOnlyWhatTheyShouldThroughTheRealFieldMapping() {
+        MongoPaymentRecoveryRepository recovery = new MongoPaymentRecoveryRepository(template);
+        Instant recent = T0.minusSeconds(60);
+        Instant old = T0.minus(Duration.ofDays(10));
+        template.insert(Payment.builder().paymentId("pend-recent").orderCode("PM-R1").status(PaymentStatus.PENDING)
+                .providerTransactionId("ORD-1").createdAt(recent).updatedAt(recent).build());
+        template.insert(Payment.builder().paymentId("pend-old").orderCode("PM-R2").status(PaymentStatus.PENDING)
+                .providerTransactionId("ORD-2").createdAt(old).updatedAt(old).build());
+        template.insert(Payment.builder().paymentId("created").orderCode("PM-R3").status(PaymentStatus.CREATED)
+                .createdAt(recent).updatedAt(recent).build());
+        template.insert(Payment.builder().paymentId("paid-recent").orderCode("PM-R4").status(PaymentStatus.PAID)
+                .providerTransactionId("ORD-4").createdAt(recent).updatedAt(recent).build());
+        template.insert(Payment.builder().paymentId("paid-review").orderCode("PM-R5").status(PaymentStatus.PAID)
+                .providerTransactionId("ORD-5").reviewRequired(true).createdAt(recent).updatedAt(recent).build());
+        template.insert(Payment.builder().paymentId("paid-old").orderCode("PM-R6").status(PaymentStatus.PAID)
+                .providerTransactionId("ORD-6").createdAt(old).updatedAt(old).build());
+
+        assertThat(recovery.findPendingForRecovery(T0.minus(Duration.ofDays(3)), 10))
+                .extracting(Payment::getPaymentId).containsExactly("pend-recent");
+        assertThat(recovery.findPaidForOrderHealing(T0.minus(Duration.ofHours(2)), 10))
+                .extracting(Payment::getPaymentId).containsExactly("paid-recent");
+        assertThat(recovery.findPendingForRecovery(T0.minus(Duration.ofDays(30)), 1)).hasSize(1);
     }
 
     @Test

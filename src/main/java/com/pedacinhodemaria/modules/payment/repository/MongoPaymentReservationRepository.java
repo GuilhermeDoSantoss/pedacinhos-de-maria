@@ -36,7 +36,6 @@ import java.util.function.Consumer;
 public class MongoPaymentReservationRepository implements PaymentReservationRepository {
 
     private static final int MAX_MUTATION_ATTEMPTS = 5;
-    private static final String PAYMENT_ID_INDEX = "payment_id_unique";
 
     private final MongoTemplate mongoTemplate;
 
@@ -45,7 +44,9 @@ public class MongoPaymentReservationRepository implements PaymentReservationRepo
         try {
             return new ReservationResult(mongoTemplate.insert(reservation), true);
         } catch (DuplicateKeyException ex) {
-            if (ex.getMessage() != null && ex.getMessage().contains(PAYMENT_ID_INDEX)) {
+            // Colisão do próprio paymentId nunca é engolida. A decisão é por estado gravado, nunca pelo texto da
+            // mensagem do driver: se o paymentId já existe, a duplicidade é dele; senão é a tentativa ativa do pedido.
+            if (findByPaymentId(reservation.getPaymentId()).isPresent()) {
                 throw ex;
             }
             Payment active = findActiveByOrderCode(reservation.getOrderCode()).orElseThrow(() -> ex);
