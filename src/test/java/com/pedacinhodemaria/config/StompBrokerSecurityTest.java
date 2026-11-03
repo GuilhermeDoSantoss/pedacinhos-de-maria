@@ -127,6 +127,18 @@ class StompBrokerSecurityTest {
         }
     }
 
+    /**
+     * CONNECT (anônimo) numa fixture SEM o interceptor. Um cliente STOMP real sempre abre a sessão com CONNECT, e o
+     * SimpleBrokerMessageHandler do Spring 6 só entrega mensagens a sessões registradas por esse frame (a 4.3 entregava
+     * a qualquer assinante). Sem o CONNECT, o broker aceita o SUBSCRIBE e depois descarta toda entrega: lista vazia.
+     */
+    private static void connectWithoutInterceptor(ExecutorSubscribableChannel inbound, String sessionId) {
+        StompHeaderAccessor connect = StompHeaderAccessor.create(StompCommand.CONNECT);
+        connect.setSessionId(sessionId);
+        connect.setLeaveMutable(true);
+        inbound.send(MessageBuilder.createMessage(new byte[0], connect.getMessageHeaders()));
+    }
+
     private Client kitchen(String sessionId) {
         return new Client(sessionId).connect(jwtService.generateToken("cozinha@exemplo.com", UserRole.KITCHEN));
     }
@@ -166,6 +178,9 @@ class StompBrokerSecurityTest {
         openOutbound.subscribe(message -> collectIfApplicationMessage(seen, message));
         openBroker.start();
         try {
+            connectWithoutInterceptor(openInbound, "kitchen");
+            connectWithoutInterceptor(openInbound, "anonimo");
+
             StompHeaderAccessor subscribe = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
             subscribe.setSessionId("kitchen");
             subscribe.setSubscriptionId("sub-k");
@@ -199,6 +214,8 @@ class StompBrokerSecurityTest {
         openOutbound.subscribe(message -> collectIfApplicationMessage(seen, message));
         openBroker.start();
         try {
+            connectWithoutInterceptor(openInbound, "curioso");
+
             StompHeaderAccessor subscribe = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
             subscribe.setSessionId("curioso");
             subscribe.setSubscriptionId("sub-c");
