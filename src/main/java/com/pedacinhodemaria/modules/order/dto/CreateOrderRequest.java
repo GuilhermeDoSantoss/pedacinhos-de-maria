@@ -35,8 +35,10 @@ public record CreateOrderRequest(
         String customerName,
 
         @NotBlank(message = "Selecione um prato")
+        @Size(max = 64, message = "Identificador do prato inválido")
         String mealId,
 
+        @Size(max = 64, message = "Identificador do acompanhamento inválido")
         String sideDishId,
 
         /**
@@ -44,10 +46,12 @@ public record CreateOrderRequest(
          * querer nenhum), então não leva @NotNull. CreateOrderUseCase trata
          * null como lista vazia, nunca como erro de validação.
          */
-        List<String> extraIds,
+        @Size(max = 20, message = "Selecione no máximo 20 extras")
+        List<@Size(max = 64, message = "Identificador de extra inválido") String> extraIds,
 
         /** Mesmo tratamento de extraIds: opcional, null vira lista vazia no use case. */
-        List<String> drinkIds,
+        @Size(max = 20, message = "Selecione no máximo 20 bebidas")
+        List<@Size(max = 64, message = "Identificador de bebida inválido") String> drinkIds,
 
         @NotNull(message = "Horário de retirada é obrigatório")
         LocalTime pickupTime,
@@ -64,6 +68,7 @@ public record CreateOrderRequest(
         String observation,
 
         @Schema(description = "Telefone do cliente para pedidos para viagem; aceito no formato (21) 99999-9999 ou 21999999999", example = "21999999999")
+        @Size(max = 20, message = "Telefone deve ter no máximo 20 caracteres")
         String phoneNumber,
 
         @Schema(description = "Onde o cliente paga; ausente equivale a AT_COUNTER. ONLINE exige paymentMethod PIX.", example = "AT_COUNTER")
