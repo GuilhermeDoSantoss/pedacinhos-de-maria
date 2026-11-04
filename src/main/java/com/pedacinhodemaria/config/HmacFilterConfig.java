@@ -1,6 +1,7 @@
 package com.pedacinhodemaria.config;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -28,10 +29,17 @@ public class HmacFilterConfig {
 
     private final HmacSignatureVerifier hmacSignatureVerifier;
 
+    /**
+     * @param maxBodyBytes teto do corpo assinado. A chave é opcional: sem ela vale o padrão
+     *                     de HmacAuthenticationFilter.DEFAULT_MAX_BODY_BYTES (64 KiB). Valor
+     *                     não positivo ou acima de HmacAuthenticationFilter.MAX_ALLOWED_BODY_BYTES
+     *                     faz a aplicação falhar na inicialização (fail-fast), nunca em silêncio.
+     */
     @Bean
-    public FilterRegistrationBean<HmacAuthenticationFilter> hmacAuthenticationFilterRegistration() {
+    public FilterRegistrationBean<HmacAuthenticationFilter> hmacAuthenticationFilterRegistration(
+            @Value("${app.internal.payment-events-max-body-bytes:65536}") int maxBodyBytes) {
         FilterRegistrationBean<HmacAuthenticationFilter> registration = new FilterRegistrationBean<>();
-        registration.setFilter(new HmacAuthenticationFilter(hmacSignatureVerifier));
+        registration.setFilter(new HmacAuthenticationFilter(hmacSignatureVerifier, maxBodyBytes));
         registration.addUrlPatterns("/internal/payments/*");
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 1);
         return registration;

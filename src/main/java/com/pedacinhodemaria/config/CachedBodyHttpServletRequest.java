@@ -18,17 +18,36 @@ import java.nio.charset.StandardCharsets;
  * InputStream uma única vez. Sem este wrapper, o filtro consumiria o
  * stream e o controller receberia um corpo vazio.
  *
- * O corpo inteiro é lido para memória uma única vez no construtor — aceitável
- * aqui porque os eventos de pagamento são payloads pequenos (poucos campos,
- * ver PaymentEventRequest), nunca uploads de arquivo.
+ * O corpo é lido para memória uma única vez no construtor, com um TETO de
+ * bytes (maxBytes). Os eventos de pagamento são payloads pequenos (ver
+ * PaymentEventRequest), nunca uploads de arquivo; o teto garante que um
+ * cliente — inclusive um não autenticado, já que a leitura acontece antes
+ * da verificação da assinatura — não consiga forçar uma alocação
+ * proporcional ao tamanho do que ele decidir enviar, com ou sem
+ * Content-Length (inclusive Transfer-Encoding: chunked).
+ *
+ * Os bytes guardados são exatamente os recebidos: nada é decodificado,
+ * normalizado nem reserializado, preservando a base da assinatura HMAC.
  */
 public class CachedBodyHttpServletRequest extends HttpServletRequestWrapper {
 
     private final byte[] cachedBody;
 
-    public CachedBodyHttpServletRequest(HttpServletRequest request) throws IOException {
+    /**
+     * @param maxBytes teto do corpo, em bytes; deve ser positivo e menor que Integer.MAX_VALUE
+     * @throws BodyTooLargeException se o corpo tiver mais de maxBytes bytes. No máximo
+     *                               maxBytes + 1 bytes são lidos do stream original.
+     */
+    public CachedBodyHttpServletRequest(HttpServletRequest request, int maxBytes) throws IOException {
         super(request);
-        this.cachedBody = request.getInputStream().readAllBytes();
+        if (maxBytes <= 0 || maxBytes == Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("maxBytes deve estar entre 1 e Integer.MAX_VALUE - 1");
+        }
+        byte[] body = request.getInputStream().readNBytes(maxBytes + 1);
+        if (body.length > maxBytes) {
+            throw new BodyTooLargeException(maxBytes);
+        }
+        this.cachedBody = body;
     }
 
     public byte[] getCachedBody() {
@@ -43,6 +62,23 @@ public class CachedBodyHttpServletRequest extends HttpServletRequestWrapper {
     @Override
     public BufferedReader getReader() {
         return new BufferedReader(new InputStreamReader(getInputStream(), StandardCharsets.UTF_8));
+    }
+
+    /** Sinaliza corpo acima do teto; é IOException para não alterar a assinatura dos métodos que o leem. */
+    public static final class BodyTooLargeException extends IOException {
+
+        private static final long serialVersionUID = 1L;
+
+        private final int maxBytes;
+
+        public BodyTooLargeException(int maxBytes) {
+            super("Corpo da requisição excede o limite de " + maxBytes + " bytes");
+            this.maxBytes = maxBytes;
+        }
+
+        public int getMaxBytes() {
+            return maxBytes;
+        }
     }
 
     private static final class CachedServletInputStream extends ServletInputStream {
