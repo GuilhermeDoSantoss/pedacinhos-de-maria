@@ -44,6 +44,9 @@ public class RequestBodyLimitFilter extends OncePerRequestFilter {
     /** Limite para qualquer rota de /api/ sem regra específica (rota nova não fica sem teto). */
     public static final int DEFAULT_API_LIMIT_BYTES = 64 * 1024;
 
+    /** Teto de login e cadastro (e-mail 254 + senha até 1024 caracteres, com folga). Compartilhado com LoginRateLimitFilter. */
+    public static final int AUTH_BODY_LIMIT_BYTES = 8 * 1024;
+
     public record Rule(Pattern path, int maxBytes) {
     }
 
@@ -54,7 +57,7 @@ public class RequestBodyLimitFilter extends OncePerRequestFilter {
      */
     public static List<Rule> defaultRules() {
         return List.of(
-                new Rule(Pattern.compile("^/api/v1/auth/(login|register)$"), 8 * 1024),
+                new Rule(Pattern.compile("^/api/v1/auth/(login|register)$"), AUTH_BODY_LIMIT_BYTES),
                 new Rule(Pattern.compile("^/api/v1/orders$"), 16 * 1024),
                 new Rule(Pattern.compile("^/api/v1/kitchen/orders/[^/]+/status$"), 4 * 1024));
     }

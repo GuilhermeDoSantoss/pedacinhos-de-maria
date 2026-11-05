@@ -26,11 +26,17 @@ import java.util.regex.Pattern;
  *    a chamada amplifica consultas ao provedor. Uso legítimo: uma ou poucas chamadas por pedido.
  *  - GET  /api/v1/orders/{orderCode}/payment, chave = orderCode, 60/min: GetPaymentUseCase também
  *    reconcilia a cada consulta enquanto o pagamento está ativo. Folga ampla para o polling do app.
- *  - POST /api/v1/auth/login, balde global, 30/min: cada tentativa custa um BCrypt (o
- *    TimingPasswordEncoder o executa mesmo para e-mail inexistente), então uma enxurrada satura a CPU
- *    e derruba pedidos e webhooks. Trade-off assumido: durante um ataque o login da equipe fica
- *    indisponível, mas o atendimento continua. Uso legítimo: poucos logins por dia.
- *  - POST /api/v1/auth/register, balde global, 10/min: cadastro é público e também roda BCrypt e grava no banco.
+ *  - POST /api/v1/auth/login: três camadas (ver LoginRateLimitFilter): por e-mail declarado (10/min),
+ *    teto emergencial global (esta regra "login", 30/min, protege a CPU: cada tentativa custa um BCrypt) e
+ *    faixa reservada para e-mails que autenticaram nas últimas 24 h, que dispensam o teto global. Limitação
+ *    assumida: quem ainda não autenticou compartilha o teto global com um eventual atacante.
+ *  - POST /api/v1/auth/register, balde global, 10/min: cadastro é público e também roda BCrypt e grava no
+ *    banco. Trade-off assumido: um atacante pode negar o cadastro; o impacto é baixo (poucos cadastros, e
+ *    todos dependem de aprovação do dono).
+ *
+ * Capacidade esgotada (mapa de chaves cheio): chaves novas dividem um balde de overflow com teto de
+ * 10 × o limite individual por minuto, no total (ver FixedWindowRateLimiter), e as regras de pagamento
+ * liberam a chave quando a resposta é 404, de modo que encher o mapa exige códigos de pedido válidos.
  *
  * Decisões de NÃO limitar: criação de pedidos (POST /api/v1/orders) e consulta de pedido. Sem
  * identidade confiável do cliente só seria possível um teto global, que transformaria um flood em
@@ -69,6 +75,39 @@ public class HttpProtectionFilterConfig {
         return registration;
     }
 
+    /**
+     * Guarda do login por identidade declarada. Roda com a mesma ordem do HmacAuthenticationFilter
+     * (HIGHEST_PRECEDENCE + 1): os dois nunca atendem a mesma requisição (rotas disjuntas) e este precisa
+     * rodar ANTES do RateLimitFilter para poder dispensar o teto global das contas já conhecidas.
+     */
+    @Bean
+    public FilterRegistrationBean<LoginRateLimitFilter> loginRateLimitFilterRegistration(
+            Clock clock,
+            @Value("${app.cors.allowed-origins}") List<String> allowedOrigins,
+            @Value("${app.http.login-guard.enabled:true}") boolean enabled,
+            @Value("${app.http.login-guard.per-email-per-minute:10}") int perEmailPerMinute,
+            @Value("${app.http.login-guard.max-tracked-emails:2000}") int maxTrackedEmails,
+            @Value("${app.http.login-guard.known-account-ttl-hours:24}") int knownAccountTtlHours,
+            @Value("${app.http.login-guard.max-known-accounts:200}") int maxKnownAccounts) {
+
+        requireInRange("app.http.login-guard.per-email-per-minute", perEmailPerMinute, MAX_PER_MINUTE_ALLOWED);
+        requireInRange("app.http.login-guard.max-tracked-emails", maxTrackedEmails, MAX_TRACKED_KEYS_ALLOWED);
+        requireInRange("app.http.login-guard.known-account-ttl-hours", knownAccountTtlHours, 168);
+        requireInRange("app.http.login-guard.max-known-accounts", maxKnownAccounts, 10_000);
+
+        LoginRateLimitFilter filter = new LoginRateLimitFilter(
+                new FixedWindowRateLimiter(perEmailPerMinute, Duration.ofMinutes(1), maxTrackedEmails, clock),
+                new RecentSuccessRegistry(clock, Duration.ofHours(knownAccountTtlHours), maxKnownAccounts),
+                new HttpErrorResponseWriter(allowedOrigins));
+
+        FilterRegistrationBean<LoginRateLimitFilter> registration = new FilterRegistrationBean<>();
+        registration.setFilter(filter);
+        registration.addUrlPatterns(LoginRateLimitFilter.LOGIN_PATH);
+        registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 1);
+        registration.setEnabled(enabled);
+        return registration;
+    }
+
     @Bean
     public FilterRegistrationBean<RequestBodyLimitFilter> requestBodyLimitFilterRegistration(
             @Value("${app.cors.allowed-origins}") List<String> allowedOrigins,
@@ -96,9 +135,9 @@ public class HttpProtectionFilterConfig {
         Pattern payment = Pattern.compile("^/api/v1/orders/([^/]+)/payment$");
         return List.of(
                 new RateLimitFilter.Rule("payment-create", "POST", payment, RateLimitFilter.ORDER_CODE_KEY,
-                        new FixedWindowRateLimiter(paymentCreatePerMinute, minute, maxTrackedKeys, clock)),
+                        new FixedWindowRateLimiter(paymentCreatePerMinute, minute, maxTrackedKeys, clock), true),
                 new RateLimitFilter.Rule("payment-status", "GET", payment, RateLimitFilter.ORDER_CODE_KEY,
-                        new FixedWindowRateLimiter(paymentStatusPerMinute, minute, maxTrackedKeys, clock)),
+                        new FixedWindowRateLimiter(paymentStatusPerMinute, minute, maxTrackedKeys, clock), true),
                 new RateLimitFilter.Rule("login", "POST", Pattern.compile("^/api/v1/auth/login$"),
                         RateLimitFilter.GLOBAL_KEY, new FixedWindowRateLimiter(loginPerMinute, minute, 1, clock)),
                 new RateLimitFilter.Rule("register", "POST", Pattern.compile("^/api/v1/auth/register$"),
@@ -107,8 +146,8 @@ public class HttpProtectionFilterConfig {
 
     private static void requireInRange(String name, int value, int max) {
         if (value < 1 || value > max) {
-            throw new IllegalArgumentException(
-                    "app.http.rate-limit." + name + " deve estar entre 1 e " + max + " (recebido: " + value + ")");
+            String fullName = name.startsWith("app.") ? name : "app.http.rate-limit." + name;
+            throw new IllegalArgumentException(fullName + " deve estar entre 1 e " + max + " (recebido: " + value + ")");
         }
     }
 }

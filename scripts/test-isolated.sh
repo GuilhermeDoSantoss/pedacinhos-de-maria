@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S35: execução local dos testes com isolamento fail-closed.
+# execução local dos testes com isolamento fail-closed.
 #
 # Uso (na raiz do projeto):   scripts/test-isolated.sh [argumentos extras do Maven]
 #

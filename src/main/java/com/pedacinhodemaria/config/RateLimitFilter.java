@@ -34,9 +34,26 @@ import java.util.regex.Pattern;
 @Slf4j
 public class RateLimitFilter extends OncePerRequestFilter {
 
+    /**
+     * releaseKeyOnNotFound: depois de atender a requisição, se a resposta for 404 a chave é liberada
+     * do limitador. Um código de pedido inexistente (ou pedido ainda sem pagamento) não custa nada ao
+     * provedor e não deve ocupar vaga rastreada; assim, encher o mapa exige códigos VÁLIDOS.
+     */
     public record Rule(String name, String method, Pattern path, Function<Matcher, String> keyOf,
-                       FixedWindowRateLimiter limiter) {
+                       FixedWindowRateLimiter limiter, boolean releaseKeyOnNotFound) {
+
+        public Rule(String name, String method, Pattern path, Function<Matcher, String> keyOf,
+                    FixedWindowRateLimiter limiter) {
+            this(name, method, path, keyOf, limiter, false);
+        }
     }
+
+    /**
+     * Atributo de requisição (só o servidor consegue defini-lo) que marca a requisição como já
+     * admitida por um guarda mais específico, dispensando as regras deste filtro. Usado pelo
+     * LoginRateLimitFilter para a faixa reservada de contas que já autenticaram recentemente.
+     */
+    public static final String ALREADY_ADMITTED_ATTRIBUTE = RateLimitFilter.class.getName() + ".ALREADY_ADMITTED";
 
     /** Chave constante: um único balde para a rota inteira. */
     public static final Function<Matcher, String> GLOBAL_KEY = matcher -> "global";
@@ -63,6 +80,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
     protected void doFilterInternal(@NonNull HttpServletRequest request,
                                     @NonNull HttpServletResponse response,
                                     @NonNull FilterChain filterChain) throws ServletException, IOException {
+        if (request.getAttribute(ALREADY_ADMITTED_ATTRIBUTE) != null) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
         String path = RequestPaths.of(request);
         String method = request.getMethod();
 
@@ -74,9 +96,17 @@ public class RateLimitFilter extends OncePerRequestFilter {
             if (!matcher.matches()) {
                 continue;
             }
-            FixedWindowRateLimiter.Decision decision = rule.limiter().tryAcquire(rule.keyOf().apply(matcher));
+            String key = rule.keyOf().apply(matcher);
+            FixedWindowRateLimiter.Decision decision = rule.limiter().tryAcquire(key);
             if (!decision.allowed()) {
                 reject(request, response, rule, decision);
+                return;
+            }
+            if (rule.releaseKeyOnNotFound()) {
+                filterChain.doFilter(request, response);
+                if (response.getStatus() == HttpServletResponse.SC_NOT_FOUND) {
+                    rule.limiter().release(key);
+                }
                 return;
             }
             break;

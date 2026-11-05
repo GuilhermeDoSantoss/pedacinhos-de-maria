@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""S35 / CI: prova que um teste REALMENTE executou contra o MongoDB local descartável.
+"""CI: prova que um teste REALMENTE executou contra o MongoDB local descartável.
 
 O Maven retorna sucesso quando nenhum teste é selecionado ou quando um teste se declara "ignorado".
 Este verificador lê os relatórios do Surefire e falha se, para a classe pedida:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S35: autoteste do script de execução isolada (N4 a N6). Não executa Maven, não usa o Atlas e não
+# autoteste do script de execução isolada. Não executa Maven, não usa o Atlas e não
 # precisa de rede. Falhas simuladas substituem as primitivas do script; o isolamento real é provado,
 # quando o sistema permite namespaces, por um namespace novo de verdade.
 set -Eeuo pipefail
