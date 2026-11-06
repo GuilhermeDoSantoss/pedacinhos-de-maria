@@ -123,6 +123,22 @@ class ProcessPaymentEventVerificationTest {
         assertRejectedWithoutSideEffects(remote(PaymentEventType.PAYMENT_APPROVED, PAYMENT_ID, "30.90", "USD"));
     }
 
+    @Test
+    void approvalWithoutCurrencyIsRejected() {
+        assertRejectedWithoutSideEffects(remote(PaymentEventType.PAYMENT_APPROVED, PAYMENT_ID, "30.90", null));
+    }
+
+    @Test
+    void approvalWithCurrencyInTheWrongCaseIsRejected() {
+        assertRejectedWithoutSideEffects(remote(PaymentEventType.PAYMENT_APPROVED, PAYMENT_ID, "30.90", "brl"));
+    }
+
+    @Test
+    void approvalWithoutAmountIsRejected() {
+        assertRejectedWithoutSideEffects(
+                new PaymentGatewayStatus("ORD1", PAYMENT_ID, null, "BRL", PaymentEventType.PAYMENT_APPROVED));
+    }
+
     @ParameterizedTest
     @CsvSource({"PAYMENT_FAILED,FAILED", "PAYMENT_EXPIRED,EXPIRED", "PAYMENT_CANCELLED,CANCELLED"})
     void aFailureClaimConfirmedByTheProviderEndsTheChargeAndNeverReleasesTheOrder(

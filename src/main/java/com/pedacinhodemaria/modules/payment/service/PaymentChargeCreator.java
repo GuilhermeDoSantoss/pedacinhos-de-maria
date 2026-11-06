@@ -16,6 +16,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -60,6 +61,10 @@ public class PaymentChargeCreator {
             "Estamos confirmando o seu PIX. Aguarde alguns instantes e consulte novamente.";
     static final String VERIFYING_MESSAGE =
             "Estamos verificando uma cobrança deste pedido. Procure o atendimento do restaurante se a situação persistir.";
+    static final String ONLINE_UNAVAILABLE_MESSAGE =
+            "O pagamento online está indisponível no momento. Procure o atendimento do restaurante.";
+    static final String AMOUNT_NOT_CHARGEABLE_MESSAGE =
+            "Não foi possível gerar o PIX deste pedido. Procure o atendimento do restaurante.";
     private static final String ALREADY_EXPIRED_MESSAGE =
             "Não foi possível gerar um PIX válido agora. Tente novamente em instantes.";
 
@@ -68,9 +73,12 @@ public class PaymentChargeCreator {
     private final OrphanChargeNeutralizer orphanChargeNeutralizer;
     private final PaymentCreationPolicy policy;
     private final Clock clock;
+    private final OnlinePaymentAvailability onlineAvailability;
 
     /** Reserva uma nova tentativa para o pedido e a leva até a cobrança pronta. */
     public Payment createNew(Order order) {
+        requireOnlinePaymentAvailable("createNew", order.getOrderCode());
+        requireChargeableAmount(order);
         Instant now = clock.instant();
         Payment reservation = Payment.reserve(UUID.randomUUID().toString(), order.getOrderCode(),
                 order.getTotalPrice(), paymentGateway.providerName(), now);
@@ -90,6 +98,9 @@ public class PaymentChargeCreator {
         if (!payment.isReservationUnresolved()) {
             return payment;
         }
+        // Retomar uma reserva sem cobrança identificada chama o provedor para criar a cobrança, então exige a
+        // mesma disponibilidade de uma criação nova. Consultas e reconciliações não passam por aqui.
+        requireOnlinePaymentAvailable("resume", payment.getOrderCode());
         Instant now = clock.instant();
         String token = UUID.randomUUID().toString();
         Optional<Payment> claimed = reservations.tryClaim(payment.getPaymentId(),
@@ -100,6 +111,26 @@ public class PaymentChargeCreator {
         Payment reserved = claimed.get();
         PaymentGatewayResponse response = callProvider(reserved, token);
         return conclude(reserved, token, response);
+    }
+
+    private void requireOnlinePaymentAvailable(String operation, String orderCode) {
+        if (!onlineAvailability.isAvailable()) {
+            log.error("PAYMENT_ONLINE_UNAVAILABLE operation={} orderCode={}", operation, orderCode);
+            throw new PaymentNotAllowedException(ONLINE_UNAVAILABLE_MESSAGE);
+        }
+    }
+
+    /**
+     * O valor da reserva é o que será enviado ao provedor e depois conferido na confirmação. Um valor ausente,
+     * não positivo ou com mais de duas casas decimais nunca vira reserva: ficaria sem como ser cobrado.
+     */
+    private void requireChargeableAmount(Order order) {
+        BigDecimal amount = order.getTotalPrice();
+        boolean chargeable = amount != null && amount.signum() > 0 && amount.stripTrailingZeros().scale() <= 2;
+        if (!chargeable) {
+            log.error("PAYMENT_AMOUNT_NOT_CHARGEABLE orderCode={}", order.getOrderCode());
+            throw new PaymentNotAllowedException(AMOUNT_NOT_CHARGEABLE_MESSAGE);
+        }
     }
 
     /**

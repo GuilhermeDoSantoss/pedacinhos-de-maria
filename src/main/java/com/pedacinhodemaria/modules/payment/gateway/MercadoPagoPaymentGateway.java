@@ -26,8 +26,8 @@ import java.util.function.Supplier;
  * Adapter real de PaymentGateway para o Mercado Pago (Orders API).
  *
  * ATIVADO SOMENTE quando app.payment.provider=mercadopago (ver
- * @ConditionalOnProperty abaixo e FakePaymentGateway, que é o padrão
- * enquanto essa propriedade não for setada). Enquanto o bean não é criado,
+ * @ConditionalOnProperty abaixo; sem a propriedade o gateway ativo é
+ * UnavailablePaymentGateway). Enquanto o bean não é criado,
  * nenhum @Value deste construtor é sequer avaliado — é isso que garante
  * que o projeto sobe normalmente sem Access Token nenhum configurado.
  *
@@ -50,7 +50,7 @@ import java.util.function.Supplier;
 @Component
 @ConditionalOnProperty(name = "app.payment.provider", havingValue = "mercadopago")
 @Slf4j
-public class MercadoPagoPaymentGateway implements PaymentGateway {
+public class MercadoPagoPaymentGateway implements PaymentGateway, ChargeCreationReadiness {
 
     private static final String ORDERS_PATH = "/v1/orders";
 
@@ -132,6 +132,21 @@ public class MercadoPagoPaymentGateway implements PaymentGateway {
     @Override
     public String providerName() {
         return "MERCADOPAGO";
+    }
+
+    /**
+     * A criação de order PIX online exige payer.email, e o fluxo do restaurante não coleta nem obtém esse dado
+     * do cliente. Sem ele o provedor rejeita a criação com a reserva já gravada. Enquanto não houver uma
+     * forma legítima de identificar o pagador, o gateway não declara capacidade de criar cobranças.
+     */
+    @Override
+    public boolean canCreateCharges() {
+        return false;
+    }
+
+    @Override
+    public String unavailableReason() {
+        return "A criação de PIX exige payer.email e o fluxo de pedido não informa o pagador";
     }
 
     /**

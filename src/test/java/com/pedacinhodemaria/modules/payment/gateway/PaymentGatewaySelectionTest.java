@@ -19,16 +19,35 @@ class PaymentGatewaySelectionTest {
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
             .withBean(RestClient.Builder.class, RestClient::builder)
             .withUserConfiguration(FakePaymentGateway.class, MercadoPagoRestClientConfig.class,
-                    MercadoPagoPaymentGateway.class)
+                    MercadoPagoPaymentGateway.class, UnavailablePaymentGateway.class)
             .withPropertyValues(
                     "app.mercadopago.base-url=https://api.mercadopago.com",
                     "app.mercadopago.access-token=");
 
     @Test
-    void semPropriedadeApenasFakePaymentGatewayExiste() {
+    void semPropriedadeApenasOGatewayIndisponivelExiste() {
         contextRunner.run(context -> {
-            assertThat(context).hasSingleBean(FakePaymentGateway.class);
+            assertThat(context).hasSingleBean(UnavailablePaymentGateway.class);
+            assertThat(context).doesNotHaveBean(FakePaymentGateway.class);
             assertThat(context).doesNotHaveBean(MercadoPagoPaymentGateway.class);
+        });
+    }
+
+    @Test
+    void comProviderVazioOuNoneApenasOGatewayIndisponivelExiste() {
+        for (String value : new String[]{"", "   ", "none", "NONE"}) {
+            contextRunner.withPropertyValues("app.payment.provider=" + value).run(context -> {
+                assertThat(context).hasSingleBean(UnavailablePaymentGateway.class);
+                assertThat(context).doesNotHaveBean(FakePaymentGateway.class);
+                assertThat(context).doesNotHaveBean(MercadoPagoPaymentGateway.class);
+            });
+        }
+    }
+
+    @Test
+    void comProviderDesconhecidoNenhumGatewayExiste() {
+        contextRunner.withPropertyValues("app.payment.provider=mercadpago").run(context -> {
+            assertThat(context).doesNotHaveBean(PaymentGateway.class);
         });
     }
 

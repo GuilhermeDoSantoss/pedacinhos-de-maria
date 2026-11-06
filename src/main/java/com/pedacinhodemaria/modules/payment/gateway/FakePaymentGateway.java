@@ -18,18 +18,11 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Implementação sandbox — sem chamada externa nenhuma.
  *
- * ATIVA POR PADRÃO: matchIfMissing = true garante que, enquanto
- * app.payment.provider não for setada, este continua sendo o único
- * PaymentGateway do sistema. Setar app.payment.provider=mercadopago desativa
- * este bean e ativa MercadoPagoPaymentGateway no lugar — nunca os dois ao mesmo
- * tempo (ver PaymentGatewaySelectionTest). Se a propriedade tiver qualquer outro
- * valor, nenhum PaymentGateway é criado e o contexto Spring falha ao subir
- * (fail-fast), preferível a cair silenciosamente em um provider não pretendido.
- *
- * Motivo de não restringir por @Profile: CreatePaymentUseCase depende de
- * PaymentGateway por injeção de construtor — sem nenhum candidato ativo, o
- * contexto falharia ao subir em qualquer ambiente. A mitigação é o log abaixo,
- * em WARN a cada boot em que este gateway estiver ativo.
+ * ATIVO SOMENTE quando app.payment.provider=fake. PaymentProviderSelection só aceita essa combinação com
+ * app.payment.simulation.allowed=true e um perfil de desenvolvimento ou teste; qualquer outra combinação
+ * derruba a inicialização. Sem app.payment.provider, o gateway ativo é UnavailablePaymentGateway. Nunca
+ * coexiste com MercadoPagoPaymentGateway (ver PaymentGatewaySelectionTest). Com qualquer outro valor, nenhum
+ * PaymentGateway é criado e o contexto Spring falha ao subir.
  *
  * Cobranças ficam pendentes para sempre, a não ser que
  * app.payment.fake.approve-after-seconds seja > 0 (demonstração local): aí são
@@ -41,9 +34,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * provedor. Aqui a chave nunca expira, o que NÃO descreve o provedor real (retenção não comprovada).
  */
 @Component
-@ConditionalOnProperty(name = "app.payment.provider", havingValue = "fake", matchIfMissing = true)
+@ConditionalOnProperty(name = "app.payment.provider", havingValue = "fake")
 @Slf4j
-public class FakePaymentGateway implements PaymentGateway {
+public class FakePaymentGateway implements PaymentGateway, ChargeCreationReadiness {
 
     private static final int EXPIRATION_MINUTES = 30;
 
@@ -61,9 +54,8 @@ public class FakePaymentGateway implements PaymentGateway {
     @PostConstruct
     void warnAboutSandboxUsage() {
         log.warn("PAYMENT_GATEWAY_SANDBOX_ACTIVE — nenhum pagamento real está sendo processado; "
-                + "FakePaymentGateway é o PaymentGateway ativo neste ambiente (app.payment.provider "
-                + "ausente ou igual a 'fake'). Isto é esperado até app.payment.provider=mercadopago "
-                + "ser configurado com um Access Token real.");
+                + "FakePaymentGateway é o PaymentGateway ativo neste ambiente (app.payment.provider=fake, "
+                + "com simulação autorizada em perfil de desenvolvimento ou teste).");
     }
 
     @Override
@@ -104,6 +96,16 @@ public class FakePaymentGateway implements PaymentGateway {
     @Override
     public String providerName() {
         return "SANDBOX";
+    }
+
+    @Override
+    public boolean canCreateCharges() {
+        return true;
+    }
+
+    @Override
+    public String unavailableReason() {
+        return null;
     }
 
     private FakeCharge findCharge(String providerTransactionId) {

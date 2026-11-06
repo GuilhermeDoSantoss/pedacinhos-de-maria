@@ -78,7 +78,7 @@ class CreatePaymentUseCaseMercadoPagoGatewayTest {
         clock = new MutableClock(Instant.now());
         PaymentCreationPolicy policy = new PaymentCreationPolicy(Duration.ofSeconds(45), Duration.ZERO);
         PaymentChargeCreator chargeCreator = new PaymentChargeCreator(reservations, realGateway,
-                new OrphanChargeNeutralizer(realGateway, reservations, clock), policy, clock);
+                new OrphanChargeNeutralizer(realGateway, reservations, clock), policy, clock, () -> true);
         useCase = new CreatePaymentUseCase(orderRepository, paymentRepository, paymentMapper,
                 org.mockito.Mockito.mock(PaymentReconciliationService.class), chargeCreator);
 

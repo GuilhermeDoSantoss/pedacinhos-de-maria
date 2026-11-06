@@ -86,7 +86,7 @@ class PaymentChargeCreatorTest {
     private PaymentChargeCreator creator(Duration replayWindow, PaymentReservationRepository repository) {
         PaymentCreationPolicy policy = new PaymentCreationPolicy(Duration.ofSeconds(45), replayWindow);
         OrphanChargeNeutralizer neutralizer = new OrphanChargeNeutralizer(gateway, repository, clock);
-        return new PaymentChargeCreator(repository, gateway, neutralizer, policy, clock);
+        return new PaymentChargeCreator(repository, gateway, neutralizer, policy, clock, () -> true);
     }
 
     private PaymentGatewayResponse response(String chargeId) {

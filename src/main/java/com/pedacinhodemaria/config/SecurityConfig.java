@@ -87,6 +87,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/side-dishes/**").permitAll()
                         .requestMatchers("/api/v1/extras/**").permitAll()
                         .requestMatchers("/api/v1/drinks/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/payments/availability").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/orders/*/whatsapp-ready-message").hasAnyRole("KITCHEN", "OWNER")
                         .requestMatchers("/api/v1/orders/**").permitAll()
                         .requestMatchers("/api/v1/kitchen/**").hasAnyRole("KITCHEN", "OWNER")

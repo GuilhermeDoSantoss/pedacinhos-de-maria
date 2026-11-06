@@ -144,10 +144,16 @@ public class ProcessPaymentEventUseCase {
         }
     }
 
+    /**
+     * A aprovação exige valor e moeda explícitos e iguais aos da reserva. Moeda ausente não prova BRL, e o
+     * valor comparado sozinho não distingue moedas: sem essa evidência a verificação falha e o evento volta
+     * para reprocessamento ou reconciliação.
+     */
     private boolean approvalMatches(Payment payment, PaymentGatewayStatus remote) {
         return remote.state() == PaymentEventType.PAYMENT_APPROVED
+                && remote.amount() != null
                 && payment.getAmount().compareTo(remote.amount()) == 0
-                && (remote.currency() == null || EXPECTED_CURRENCY.equals(remote.currency()));
+                && EXPECTED_CURRENCY.equals(remote.currency());
     }
 
     private void confirmOrderWhenPaid(Payment payment) {
