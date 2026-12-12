@@ -9,18 +9,23 @@ import com.pedacinhodemaria.modules.menu.service.MenuService;
 import com.pedacinhodemaria.modules.menu.domain.Meal;
 import com.pedacinhodemaria.modules.menu.service.SideDishService;
 import com.pedacinhodemaria.modules.order.domain.Order;
+import com.pedacinhodemaria.modules.order.domain.WhatsAppConsent;
 import com.pedacinhodemaria.modules.order.domain.OrderDrinkSnapshot;
 import com.pedacinhodemaria.modules.order.domain.OrderExtraSnapshot;
 import com.pedacinhodemaria.modules.order.domain.OrderStatus;
 import com.pedacinhodemaria.modules.order.domain.OrderType;
+import com.pedacinhodemaria.modules.order.domain.PaymentMethod;
+import com.pedacinhodemaria.modules.order.domain.PaymentMode;
 import com.pedacinhodemaria.modules.order.dto.CreateOrderRequest;
 import com.pedacinhodemaria.modules.order.dto.OrderResponse;
 import com.pedacinhodemaria.modules.order.repository.OrderRepository;
 import com.pedacinhodemaria.modules.order.mapper.OrderMapper;
 import com.pedacinhodemaria.modules.order.websocket.OrderEventPublisher;
+import com.pedacinhodemaria.shared.exception.InvalidPaymentModeException;
 import com.pedacinhodemaria.shared.exception.InvalidPhoneNumberException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -31,6 +36,10 @@ import java.util.List;
  * Orquestra a criação de um pedido: valida, resolve prato + acompanhamento +
  * extras, calcula o total, persiste, e dispara o efeito colateral mais
  * importante do sistema — notificar a cozinha em tempo real.
+ *
+ * Pedido AT_COUNTER (padrão) nasce RECEIVED e vai à cozinha na hora. Pedido
+ * ONLINE nasce PENDING_PAYMENT e NÃO é publicado: só chega à cozinha quando o
+ * pagamento for confirmado.
  *
  * Camada: application (use case). Não conhece detalhes de MongoDB nem de
  * STOMP — depende de abstrações (OrderRepository, OrderEventPublisher)
@@ -56,7 +65,7 @@ public class CreateOrderUseCase {
     private final PhoneNumberNormalizer phoneNumberNormalizer;
 
     /**
-     * Cria um pedido e notifica a cozinha em tempo real.
+     * Cria um pedido e, se for de balcão, notifica a cozinha em tempo real.
      *
      * Regra de negócio: preço/nome do prato, acompanhamento e cada extra são
      * copiados (snapshot) para o pedido no momento da criação — se o Owner
@@ -67,12 +76,15 @@ public class CreateOrderUseCase {
      * estimado só para UX; este método é a única fonte de verdade sobre
      * quanto o pedido de fato custa.
      *
+     * @throws InvalidPaymentModeException se o pedido for ONLINE com forma de pagamento diferente de PIX
      * @throws com.pedacinhodemaria.shared.exception.MealNotFoundException se o mealId não existir ou não estiver ativo
      * @throws com.pedacinhodemaria.shared.exception.SideDishNotFoundException se o sideDishId não existir ou não estiver ativo
      * @throws com.pedacinhodemaria.shared.exception.ExtraNotFoundException se algum extraId não existir ou não estiver ativo
-     * @throws InvalidPickupTimeException se o horário estiver fora da janela de funcionamento ou no passado
+     * @throws com.pedacinhodemaria.shared.exception.InvalidPickupTimeException se o horário estiver fora da janela de funcionamento ou no passado
      */
     public OrderResponse execute(CreateOrderRequest request) {
+        PaymentMode paymentMode = resolvePaymentMode(request);
+
         Meal meal = menuService.getActiveMealOrThrow(request.mealId());
         SideDish sideDish = resolveSideDish(meal, request.sideDishId());
         List<Extra> extras = resolveExtras(request.extraIds());
@@ -101,18 +113,36 @@ public class CreateOrderUseCase {
                 .needsDisposableCutlery(normalizeCutlery(request.orderType(), request.needsDisposableCutlery()))
                 .pickupTime(request.pickupTime())
                 .paymentMethod(request.paymentMethod())
-                .status(OrderStatus.RECEIVED)
+                .paymentMode(paymentMode)
+                .status(paymentMode == PaymentMode.ONLINE ? OrderStatus.PENDING_PAYMENT : OrderStatus.RECEIVED)
                 .createdAt(Instant.now())
                 .updatedAt(Instant.now())
                 .build();
 
-        Order saved = orderRepository.save(order);
-        log.info("Pedido criado: {} — prato: {} + {} — total: {}",
-                saved.getOrderCode(), saved.getMealName(), saved.getSideDishName(), saved.getTotalPrice());
+        // Sem autorização válida o pedido segue normalmente; só não haverá aviso por WhatsApp.
+        order.setWhatsappConsent(WhatsAppConsent.evaluate(request.whatsappOptIn(), request.whatsappConsentTextVersion(),
+                request.orderType(), order.getPhoneNumber() != null, Instant.now()));
+
+        Order saved = saveWithUniqueCode(order);
+        log.info("Pedido criado: {} — prato: {} + {} — total: {} — modo: {} — status: {}",
+                saved.getOrderCode(), saved.getMealName(), saved.getSideDishName(), saved.getTotalPrice(),
+                paymentMode, saved.getStatus());
 
         OrderResponse response = orderMapper.toResponse(saved);
-        eventPublisher.publishOrderCreated(response);
+        // Pedido online só é publicado quando o pagamento for confirmado.
+        if (paymentMode == PaymentMode.AT_COUNTER) {
+            eventPublisher.publishOrderCreated(response);
+        }
         return response;
+    }
+
+    /** Ausente equivale a AT_COUNTER; ONLINE só existe com PIX, único meio online suportado. */
+    private PaymentMode resolvePaymentMode(CreateOrderRequest request) {
+        PaymentMode mode = request.paymentMode() != null ? request.paymentMode() : PaymentMode.AT_COUNTER;
+        if (mode == PaymentMode.ONLINE && request.paymentMethod() != PaymentMethod.PIX) {
+            throw new InvalidPaymentModeException("O pagamento online só aceita PIX");
+        }
+        return mode;
     }
 
     private SideDish resolveSideDish(Meal meal, String sideDishId) {
@@ -183,13 +213,32 @@ public class CreateOrderUseCase {
     }
 
     /**
-     * orderCode é gerado com SecureRandom em ~60 milhões de combinações
-     * (ver OrderCodeGenerator) — colisão é improvável, mas "improvável" não é
-     * "impossível", e uma colisão quebraria a garantia de unicidade do
-     * capability token. Tenta algumas vezes antes de desistir; se esgotar as
-     * tentativas, o índice único do Mongo (order_code_unique) ainda pega
-     * qualquer duplicata que escape daqui, lançando erro de integridade.
+     * orderCode é gerado com SecureRandom (ver OrderCodeGenerator) — colisão é muito improvável,
+     * mas uma colisão quebraria a garantia de unicidade do capability token. Tenta algumas vezes
+     * antes de desistir. A verificação aqui é só otimização: quem garante a unicidade é o índice
+     * único order_code_unique, tratado em saveWithUniqueCode.
      */
+    /**
+     * Duas requisições simultâneas podem sortear o mesmo código entre a verificação e a gravação;
+     * o índice único rejeita a segunda com DuplicateKeyException. Em vez de devolver 500, sorteia
+     * outro código e tenta de novo (tentativas limitadas). Só o índice de orderCode pode causar
+     * essa exceção na coleção de pedidos.
+     */
+    private Order saveWithUniqueCode(Order order) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return orderRepository.save(order);
+            } catch (DuplicateKeyException ex) {
+                if (attempt >= MAX_CODE_GENERATION_ATTEMPTS) {
+                    throw new IllegalStateException("Não foi possível gravar o pedido com um orderCode único após "
+                            + MAX_CODE_GENERATION_ATTEMPTS + " tentativas", ex);
+                }
+                log.warn("Colisão de orderCode na gravação (tentativa {}) — gerando outro código", attempt);
+                order.setOrderCode(generateUniqueOrderCode());
+            }
+        }
+    }
+
     private String generateUniqueOrderCode() {
         for (int attempt = 0; attempt < MAX_CODE_GENERATION_ATTEMPTS; attempt++) {
             String candidate = codeGenerator.generate();

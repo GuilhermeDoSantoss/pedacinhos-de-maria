@@ -19,3 +19,6 @@
 jwt:
   secret: mvn-clean-test-chave-exclusiva-de-teste-nunca-usar-fora-de-testes-automatizados
   expiration-ms: 3600000
+app:
+  internal:
+    payment-events-hmac-secret: test-hmac-secret

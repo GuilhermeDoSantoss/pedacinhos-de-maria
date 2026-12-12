@@ -466,6 +466,44 @@ main {
     margin-bottom: var(--space-xs);
 }
 
+.consent__option {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-sm);
+    padding: var(--space-md);
+    border: 2px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    font-size: 1.05rem;
+    line-height: 1.4;
+    cursor: pointer;
+}
+
+.consent__option input {
+    flex: 0 0 auto;
+    width: 1.5rem;
+    height: 1.5rem;
+    margin: 0.1rem 0 0;
+    accent-color: var(--color-primary);
+    cursor: pointer;
+}
+
+.consent__option:has(input:checked) {
+    border-color: var(--color-primary);
+    background: color-mix(in srgb, var(--color-primary) 8%, var(--color-surface));
+}
+
+.consent__option:has(input:focus-visible) {
+    outline: 3px solid var(--color-primary);
+    outline-offset: 2px;
+}
+
+.consent__note {
+    margin: var(--space-xs) 0 0;
+    font-size: 0.9rem;
+    color: var(--color-text-muted);
+}
+
 .order-type-option {
     position: relative;
     display: flex;
@@ -532,6 +570,108 @@ main {
 
 .payment-option input {
     accent-color: var(--color-primary);
+}
+
+/* ---------- Onde pagar (aplicativo × balcão) ---------- */
+
+.payment-mode-options {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+}
+
+.payment-mode {
+    display: flex;
+    align-items: center;
+    gap: var(--space-md);
+    width: 100%;
+    padding: var(--space-md);
+    border: 2px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    color: var(--color-text);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.payment-mode:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.payment-mode:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+}
+
+.payment-mode__icon {
+    font-size: 1.75rem;
+}
+
+.payment-mode__text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+}
+
+.payment-mode__title {
+    font-weight: 600;
+}
+
+.payment-mode__description {
+    color: var(--color-text-muted);
+    font-size: 0.85rem;
+}
+
+.payment-mode__chevron {
+    color: var(--color-text-muted);
+    font-size: 1.5rem;
+}
+
+/* ---------- PIX online ---------- */
+
+.pix__steps {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    margin: var(--space-md) 0;
+    padding-left: var(--space-lg);
+    font-size: 1.1rem;
+}
+
+.pix__code {
+    max-height: 7rem;
+    padding: var(--space-md);
+    border: 2px dashed var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    font-family: monospace;
+    font-size: 0.8rem;
+    overflow-y: auto;
+    word-break: break-all;
+    user-select: all;
+}
+
+.pix__copy {
+    width: 100%;
+    margin-top: var(--space-md);
+    padding: var(--space-md);
+    font-size: 1.25rem;
+}
+
+.pix__countdown {
+    margin-top: var(--space-md);
+    font-size: 1.25rem;
+    font-weight: 600;
+    text-align: center;
+}
+
+.pix__status {
+    margin: var(--space-xs) 0 var(--space-md);
+    color: var(--color-text-muted);
+    text-align: center;
 }
 
 /* ---------- Botões ---------- */
@@ -629,6 +769,22 @@ main {
     color: var(--color-primary);
     font-size: 1.15rem;
     font-weight: 800;
+}
+
+.confirmation__payment-notice {
+    margin-bottom: var(--space-lg);
+    padding: var(--space-md);
+    border: 2px dashed var(--color-border);
+    border-radius: var(--radius-md);
+}
+
+.confirmation__payment-notice-title {
+    font-weight: 600;
+}
+
+.confirmation__payment-notice-hint {
+    color: var(--color-text-muted);
+    font-size: 0.9rem;
 }
 
 .confirmation__status {

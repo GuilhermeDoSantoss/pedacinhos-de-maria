@@ -1,6 +1,7 @@
 import { qs, show, createElement, formatCurrency } from '../utils/domHelpers.js';
 
 const STATUS_LABELS = {
+    PENDING_PAYMENT: 'Aguardando pagamento',
     RECEIVED: 'Recebido',
     PREPARING: 'Em preparo',
     READY: 'Pronto para retirada',
@@ -27,6 +28,7 @@ const ORDER_TYPE_LABELS = {
  */
 export function renderConfirmation(container, order) {
     container.innerHTML = '';
+    const online = order.paymentMode === 'ONLINE';
 
     const details = [
         createElement('dt', {}, ['Nome']),
@@ -72,7 +74,7 @@ export function renderConfirmation(container, order) {
 
     details.push(
         createElement('dt', {}, ['Pagamento']),
-        createElement('dd', {}, [PAYMENT_LABELS[order.paymentMethod] ?? order.paymentMethod]),
+        createElement('dd', {}, [paymentLine(order)]),
     );
 
     container.append(
@@ -82,6 +84,15 @@ export function renderConfirmation(container, order) {
             createElement('p', { className: 'confirmation__order-code' }, [order.orderCode]),
 
             createElement('dl', { className: 'confirmation__details' }, details),
+
+            // Só pedidos de balcão têm o aviso. O texto vale para consumo no local e retirada: não presume
+            // que o cliente vai retirar.
+            online
+                ? createElement('span', {}, [])
+                : createElement('div', { className: 'confirmation__payment-notice' }, [
+                    createElement('p', { className: 'confirmation__payment-notice-title' }, ['Pague no balcão do restaurante.']),
+                    createElement('p', { className: 'confirmation__payment-notice-hint' }, ['Pagamento ainda não realizado.']),
+                ]),
 
             createElement('div', { className: 'confirmation__status', id: 'live-status' }, [
                 createElement('span', { className: 'status-badge', id: 'status-badge' },
@@ -104,6 +115,17 @@ export function renderConfirmation(container, order) {
             }, ['Fazer um novo pedido']),
         ])
     );
+}
+
+/**
+ * Pedido online só vira "pago" depois de sair de PENDING_PAYMENT (a liberação para a cozinha acontece
+ * apenas com o pagamento confirmado); o fluxo do Customer App também só abre esta tela nesse momento.
+ */
+function paymentLine(order) {
+    if (order.paymentMode !== 'ONLINE') {
+        return `No balcão — ${PAYMENT_LABELS[order.paymentMethod] ?? order.paymentMethod}`;
+    }
+    return order.status === 'PENDING_PAYMENT' ? 'PIX online — aguardando pagamento' : 'PIX online — pago';
 }
 
 /** Atualiza só o badge de status quando um evento chega pelo WebSocket — sem re-renderizar a tela inteira. */

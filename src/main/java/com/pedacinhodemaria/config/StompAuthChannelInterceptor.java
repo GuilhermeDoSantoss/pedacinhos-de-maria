@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 /**
  * Autenticação e autorização de WebSocket/STOMP para /ws e /ws-sockjs
@@ -47,6 +48,21 @@ import java.util.concurrent.ConcurrentHashMap;
  *  - /topic/order-status/{orderCode}: sem exigência de login (preserva o
  *    Customer sem conta), mas limitada por sessão — ver
  *    MAX_ORDER_TOPICS_PER_SESSION abaixo.
+ *  - QUALQUER outro destino é rejeitado (negação por padrão). Em especial os
+ *    que contêm * ? { }: o broker simples do Spring os trata como padrões
+ *    (curingas) e entregaria à sessão os eventos de vários destinos — a
+ *    cozinha inteira e o status de todos os pedidos — contornando as duas
+ *    regras acima e o limite por sessão.
+ *
+ * Clientes nunca publicam: SEND e MESSAGE vindos de um cliente são sempre
+ * rejeitados. O backend não tem @MessageMapping e só o servidor publica em
+ * /topic (OrderEventPublisher, via SimpMessagingTemplate, que não passa por
+ * este interceptor); o broker simples roteia um SEND de cliente em /topic
+ * direto aos assinantes, o que permitiria forjar pedidos confirmados na
+ * cozinha e status de pedido.
+ *
+ * O frame STOMP (alias do CONNECT na versão 1.2) recebe o mesmo tratamento
+ * do CONNECT.
  */
 @Component
 @RequiredArgsConstructor
@@ -56,6 +72,14 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
     private static final String BEARER_PREFIX = "Bearer ";
     private static final String KITCHEN_TOPIC = "/topic/kitchen-orders";
     private static final String CUSTOMER_TOPIC_PREFIX = "/topic/order-status/";
+
+    /**
+     * Sufixo aceito em /topic/order-status/{orderCode}: só letras, dígitos, '-' e '_' (1 a 32). Exclui
+     * * ? { } e '/', que tornariam o destino um padrão ou um subcaminho. Mais permissivo que o formato
+     * atual do OrderCodeGenerator (PM-XXXXX) de propósito: a regra aqui é "nunca um padrão", não validar
+     * o código; a existência do pedido não é verificada neste interceptor.
+     */
+    private static final Pattern ORDER_CODE = Pattern.compile("[A-Za-z0-9_-]{1,32}");
 
     /**
      * OrderCodeGenerator produz ~26 bits de entropia (5 caracteres base36)
@@ -83,10 +107,13 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
             return message;
         }
 
-        if (accessor.getCommand() == StompCommand.CONNECT) {
+        StompCommand command = accessor.getCommand();
+        if (command == StompCommand.CONNECT || command == StompCommand.STOMP) {
             handleConnect(accessor);
-        } else if (accessor.getCommand() == StompCommand.SUBSCRIBE) {
+        } else if (command == StompCommand.SUBSCRIBE) {
             handleSubscribe(accessor);
+        } else if (command == StompCommand.SEND || command == StompCommand.MESSAGE) {
+            rejectClientPublish(accessor);
         }
 
         return message;
@@ -119,15 +146,33 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 
     private void handleSubscribe(StompHeaderAccessor accessor) {
         String destination = accessor.getDestination();
-        if (destination == null) {
-            return;
-        }
 
-        if (destination.equals(KITCHEN_TOPIC)) {
+        if (KITCHEN_TOPIC.equals(destination)) {
             authorizeKitchenSubscription(accessor);
-        } else if (destination.startsWith(CUSTOMER_TOPIC_PREFIX)) {
+        } else if (isCustomerOrderTopic(destination)) {
             throttleCustomerSubscription(accessor, destination);
+        } else {
+            // Negação por padrão. O destino não é registrado: é controlado pelo cliente.
+            log.warn("SUBSCRIBE STOMP rejeitado: destino fora da lista de permitidos (sessão {})",
+                    accessor.getSessionId());
+            throw new MessagingException("Destino não permitido");
         }
+    }
+
+    private static boolean isCustomerOrderTopic(String destination) {
+        return destination != null
+                && destination.startsWith(CUSTOMER_TOPIC_PREFIX)
+                && ORDER_CODE.matcher(destination.substring(CUSTOMER_TOPIC_PREFIX.length())).matches();
+    }
+
+    /**
+     * Nenhum cliente publica via STOMP (ver o Javadoc da classe). O destino não é registrado: é controlado
+     * pelo cliente.
+     */
+    private void rejectClientPublish(StompHeaderAccessor accessor) {
+        log.warn("Publicação STOMP de cliente rejeitada (sessão {}, frame {})",
+                accessor.getSessionId(), accessor.getCommand());
+        throw new MessagingException("Clientes não podem publicar mensagens");
     }
 
     /**

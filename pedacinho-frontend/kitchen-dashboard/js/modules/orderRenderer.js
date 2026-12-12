@@ -16,12 +16,38 @@ const NEXT_STATUS = {
 };
 
 /**
+ * O aviso por WhatsApp só faz sentido (e só é aceito pelo backend) com o pedido em READY, em viagem e com
+ * telefone. Antes disso o botão nem aparece; o status exibido é sempre o persistido no backend.
+ */
+export function canNotifyReady(order) {
+    return order.status === 'READY' && order.orderType === 'TAKEAWAY' && Boolean(order.phoneNumber);
+}
+
+const OPT_OUT_STATUSES = ['RECEIVED', 'PREPARING', 'READY', 'DELIVERED'];
+export const OPT_OUT_LABEL = 'Não receber WhatsApp';
+export const OPT_OUT_DONE_LABEL = 'Recusa registrada';
+
+/**
+ * Recusa de avisos por WhatsApp (opt-out) pela equipe: vale em qualquer status exibido no quadro, para pedidos com
+ * telefone de 10 ou 11 dígitos (o mesmo intervalo que o backend aceita). O backend continua decidindo: um telefone
+ * que ele não aceitar volta como 422.
+ */
+export function canRecordOptOut(order) {
+    const digits = (order.phoneNumber || '').toString().replace(/\D/g, '');
+    return OPT_OUT_STATUSES.includes(order.status) && (digits.length === 10 || digits.length === 11);
+}
+
+/**
  * Monta o ticket completo de um pedido. `onAdvance` é chamado com
  * (orderCode, nextStatus) quando o funcionário confirma o avanço — a decisão
  * de QUAL é o próximo status vive aqui (NEXT_STATUS), não espalhada pelos
  * botões de cada coluna.
+ *
+ * `onOptOut` (opcional) recebe o código quando o funcionário pede para registrar a recusa de avisos por WhatsApp;
+ * sem ele o botão não é criado. `optedOut` indica que a recusa já foi registrada NESTA sessão (o ticket nasce com a
+ * recusa e o aviso desabilitados); a API não informa isso depois de recarregar a página.
  */
-export function createOrderTicket(order, onAdvance, onNotifyReady) {
+export function createOrderTicket(order, onAdvance, onNotifyReady, onOptOut = null, { optedOut = false } = {}) {
     const ticket = createElement('article', {
         className: 'ticket',
         dataset: { orderCode: order.orderCode, status: order.status, timerState: order.timerState },
@@ -72,13 +98,24 @@ export function createOrderTicket(order, onAdvance, onNotifyReady) {
         // Clicar no telefone dispara o envio automático da mensagem de
         // WhatsApp (POST /orders/{orderCode}/whatsapp-ready-message) — não
         // abre mais o WhatsApp Web em nova aba, por isso virou <button> em
-        // vez de <a href="https://wa.me/...">.
-        order.orderType === 'TAKEAWAY' && order.phoneNumber
+        // vez de <a href="https://wa.me/...">. Só existe com o pedido READY
+        // (ver canNotifyReady); o resultado do envio aparece na linha logo abaixo.
+        canNotifyReady(order)
             ? createElement('button', {
                 className: 'ticket__contact',
                 type: 'button',
+                dataset: { role: 'notify-button' },
                 onClick: () => onNotifyReady(order.orderCode),
             }, [`📲 Avisar no WhatsApp · ${formatPhoneDisplay(order.phoneNumber)}`])
+            : createElement('span', {}, []),
+
+        canNotifyReady(order)
+            ? createElement('p', {
+                className: 'ticket__notify-status hidden',
+                dataset: { role: 'notify-status' },
+                role: 'status',
+                'aria-live': 'polite',
+            }, [])
             : createElement('span', {}, []),
 
         order.orderType === 'TAKEAWAY'
@@ -105,6 +142,29 @@ export function createOrderTicket(order, onAdvance, onNotifyReady) {
         );
     }
 
+    // Seção separada, depois do botão de avançar: registrar a recusa não muda o status do pedido.
+    if (onOptOut && canRecordOptOut(order)) {
+        ticket.append(
+            createElement('div', { className: 'ticket__optout' }, [
+                createElement('button', {
+                    className: 'ticket__optout-button',
+                    type: 'button',
+                    dataset: { role: 'optout-button' },
+                    'aria-label': `Registrar que o cliente do pedido ${order.orderCode} não quer receber avisos por WhatsApp`,
+                    onClick: () => onOptOut(order.orderCode),
+                }, [OPT_OUT_LABEL]),
+                createElement('p', {
+                    className: 'ticket__optout-status hidden',
+                    dataset: { role: 'optout-status' },
+                    role: 'status',
+                    'aria-live': 'polite',
+                    tabindex: '-1',
+                }, []),
+            ])
+        );
+    }
+
+    if (optedOut) markTicketOptedOut(ticket);
     return ticket;
 }
 
@@ -113,6 +173,63 @@ export function updateTicketTimerState(ticket, timerState) {
     ticket.dataset.timerState = timerState;
     const badge = ticket.querySelector('[data-role="timer-badge"]');
     if (badge) badge.textContent = timerLabel(timerState);
+}
+
+/** Desabilita o botão de WhatsApp enquanto a chamada está em andamento (evita cliques repetidos). */
+export function setTicketNotifyBusy(ticket, busy) {
+    const button = ticket.querySelector('[data-role="notify-button"]');
+    if (!button) return;
+    button.disabled = busy || isOptedOut(ticket);
+    button.setAttribute('aria-busy', busy ? 'true' : 'false');
+}
+
+/** Desabilita o botão de recusa enquanto a chamada está em andamento; depois de registrada, ele fica desabilitado. */
+export function setTicketOptOutBusy(ticket, busy) {
+    const button = ticket.querySelector('[data-role="optout-button"]');
+    if (!button) return;
+    button.disabled = busy || isOptedOut(ticket);
+    button.setAttribute('aria-busy', busy ? 'true' : 'false');
+}
+
+/** Mostra no ticket o resultado do registro da recusa: kind = 'ok' | 'info' | 'error'. Sempre como texto. */
+export function showTicketOptOutNotice(ticket, { kind, text }) {
+    const notice = ticket.querySelector('[data-role="optout-status"]');
+    if (!notice) return;
+    notice.className = `ticket__optout-status ticket__optout-status--${kind}`;
+    notice.textContent = text;
+}
+
+/**
+ * Recusa registrada nesta sessão: o botão de recusa vira "Recusa registrada" e o aviso por WhatsApp do ticket
+ * deixa de estar disponível. Não muda o status do pedido.
+ */
+export function markTicketOptedOut(ticket) {
+    ticket.dataset.whatsappOptedOut = 'true';
+    const optOut = ticket.querySelector('[data-role="optout-button"]');
+    if (optOut) {
+        optOut.disabled = true;
+        optOut.setAttribute('aria-disabled', 'true');
+        optOut.setAttribute('aria-label', `Recusa de avisos por WhatsApp já registrada para o pedido ${ticket.dataset.orderCode}`);
+        optOut.textContent = OPT_OUT_DONE_LABEL;
+    }
+    const notify = ticket.querySelector('[data-role="notify-button"]');
+    if (notify) {
+        notify.disabled = true;
+        notify.setAttribute('aria-disabled', 'true');
+        notify.setAttribute('title', 'O cliente pediu para não receber avisos por WhatsApp');
+    }
+}
+
+function isOptedOut(ticket) {
+    return ticket.dataset.whatsappOptedOut === 'true';
+}
+
+/** Mostra, no próprio ticket, o resultado do aviso: kind = 'ok' | 'info' | 'error'. */
+export function showTicketNotice(ticket, { kind, text }) {
+    const notice = ticket.querySelector('[data-role="notify-status"]');
+    if (!notice) return;
+    notice.className = `ticket__notify-status ticket__notify-status--${kind}`;
+    notice.textContent = text;
 }
 
 function timerLabel(timerState) {

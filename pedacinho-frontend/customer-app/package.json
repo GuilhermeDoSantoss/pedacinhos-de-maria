@@ -1,0 +1,13 @@
+{
+  "name": "pedacinho-customer-app",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Customer App (HTML/CSS/JS puro, sem build). Este package.json existe apenas para os testes automatizados.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "devDependencies": {
+    "jsdom": "26.1.0"
+  }
+}

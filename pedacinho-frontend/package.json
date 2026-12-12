@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:kitchen": "node --test tests/kitchen-dashboard/*.test.mjs"
+  }
+}

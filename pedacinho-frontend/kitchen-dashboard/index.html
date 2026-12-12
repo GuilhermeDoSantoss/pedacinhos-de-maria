@@ -64,11 +64,11 @@
 </div>
 
 <!-- Gate de início de turno — passo inicial do turno da cozinha. Não
-     desbloqueia mais áudio (alerta sonoro removido); pedidos atrasados
-     são movidos automaticamente para "Pronto" após 35min em "Preparando"
-     (ver checkAutoReadyTransitions em columnManager.js), sem alerta.
-     agora começa escondido - só aparece depois que
-     dashboard.js confirma uma sessão válida. -->
+     desbloqueia mais áudio (alerta sonoro removido). O status exibido no
+     board é sempre o persistido no backend: o cronômetro só colore o selo
+     (No prazo/Atenção/Atrasado) e nenhum pedido muda de coluna sozinho.
+     Começa escondido - só aparece depois que dashboard.js confirma uma
+     sessão válida. -->
 <div id="shift-gate" class="shift-gate hidden">
     <div class="shift-gate__content">
         <img src="assets/icons/flower.svg" alt="" class="shift-gate__flower" aria-hidden="true">
@@ -84,6 +84,18 @@
     <header class="board__header">
         <img src="assets/icons/flower.svg" alt="" class="board__flower" aria-hidden="true">
         <h1 class="board__title">Pedacinhos de Maria - Cozinha</h1>
+        <!-- C2-E3c: recusa de avisos por WhatsApp para pedidos que não estão no quadro (entregues em outro turno,
+             cancelados). Mesmo fluxo do botão do ticket: confirmação explícita, sem reativação pelo painel. -->
+        <form id="optout-form" class="optout-form" novalidate>
+            <label for="optout-code" class="optout-form__label">Registrar recusa por código do pedido</label>
+            <div class="optout-form__row">
+                <input id="optout-code" name="orderCode" type="text" class="optout-form__input"
+                       placeholder="PM-ABCD2345" maxlength="32" autocomplete="off" spellcheck="false"
+                       autocapitalize="characters" aria-describedby="optout-form-status">
+                <button id="optout-submit" type="submit" class="btn optout-form__submit">Registrar recusa</button>
+            </div>
+            <p id="optout-form-status" class="optout-form__status hidden" role="status" aria-live="polite"></p>
+        </form>
         <!-- NOVO (Fase 2B) -->
         <button id="logout-button" type="button" class="btn board__logout">Sair</button>
     </header>

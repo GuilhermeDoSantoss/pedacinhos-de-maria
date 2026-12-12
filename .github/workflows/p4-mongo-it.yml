@@ -1,0 +1,61 @@
+# Integração com MongoDB DESCARTÁVEL para o P4. Sem segredos, sem Atlas, sem credenciais operacionais.
+# O IT recusa qualquer host que não seja loopback e usa um banco p4_it_* que ele mesmo remove.
+name: p4-mongo-it
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src/main/java/com/pedacinhodemaria/modules/payment/**'
+      - 'src/test/java/com/pedacinhodemaria/modules/payment/**'
+      - 'pom.xml'
+      - '.github/workflows/p4-mongo-it.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: p4-mongo-it-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mongo-it:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      mongo:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1}).ok'"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: PaymentReservationMongoIT contra o Mongo descartável do job
+        run: >-
+          mvn -B -ntp
+          -Dtest=PaymentReservationMongoIT
+          -Dp4.mongo.uri=mongodb://127.0.0.1:27017
+          -Dsurefire.failIfNoSpecifiedTests=false
+          test
+      - name: Exigir que os 14 testes tenham EXECUTADO (nenhum ignorado em silêncio)
+        run: |
+          f=$(ls target/surefire-reports/TEST-*PaymentReservationMongoIT.xml)
+          tests=$(grep -o 'tests="[0-9]*"' "$f" | head -1 | tr -dc 0-9)
+          skipped=$(grep -o 'skipped="[0-9]*"' "$f" | head -1 | tr -dc 0-9)
+          failures=$(grep -o 'failures="[0-9]*"' "$f" | head -1 | tr -dc 0-9)
+          errors=$(grep -o 'errors="[0-9]*"' "$f" | head -1 | tr -dc 0-9)
+          echo "tests=$tests skipped=$skipped failures=$failures errors=$errors"
+          test "$tests" = 14 && test "$skipped" = 0 && test "$failures" = 0 && test "$errors" = 0
+      - name: Relatório do surefire
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-p4-mongo-it
+          path: target/surefire-reports/

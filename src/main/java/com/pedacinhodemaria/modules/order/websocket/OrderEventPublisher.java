@@ -38,6 +38,13 @@ public class OrderEventPublisher {
         messagingTemplate.convertAndSend(CUSTOMER_TOPIC_PREFIX + event.orderCode(), event);
     }
 
+    /** Pedido online liberado após o pagamento: a cozinha recebe o ticket e o cliente, o novo status. */
+    public void publishOrderConfirmed(OrderResponse order) {
+        messagingTemplate.convertAndSend(KITCHEN_TOPIC, new OrderCreatedMessage(order));
+        messagingTemplate.convertAndSend(CUSTOMER_TOPIC_PREFIX + order.orderCode(),
+                new OrderStatusChangedEvent(order.orderCode(), order.status(), order.confirmedAt()));
+    }
+
     public void publishTimerStateChanged(TimerStateChangedEvent event) {
         messagingTemplate.convertAndSend(KITCHEN_TOPIC, event);
     }

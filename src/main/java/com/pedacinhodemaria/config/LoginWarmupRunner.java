@@ -13,6 +13,7 @@ import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import java.util.UUID;
@@ -43,6 +44,7 @@ import java.util.UUID;
  * inteiro, garantindo que a aplicação nunca fique permanentemente
  * REFUSING_TRAFFIC mesmo se algo inesperado quebrar durante o warm-up.
  */
+@Profile("!p4-ops")
 @Component
 @RequiredArgsConstructor
 @Slf4j

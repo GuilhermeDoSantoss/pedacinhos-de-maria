@@ -6,10 +6,19 @@ import { CONFIG } from '../config.js';
  * exibir, em vez de perder essa informação num Error genérico.
  */
 export class ApiRequestError extends Error {
-    constructor(apiError) {
+    constructor(apiError, status = 0) {
         super(apiError.message);
         this.apiError = apiError;
+        this.status = status;
     }
+}
+
+async function parseOrThrow(response) {
+    if (!response.ok) {
+        const apiError = await response.json().catch(() => ({ message: `Erro ${response.status}` }));
+        throw new ApiRequestError(apiError, response.status);
+    }
+    return response.json();
 }
 
 export async function fetchPickupTimePolicy() {
@@ -20,28 +29,55 @@ export async function fetchPickupTimePolicy() {
     return response.json();
 }
 
+const AVAILABILITY_TIMEOUT_MS = 5_000;
+
+/**
+ * Pergunta ao backend se o pagamento online pode ser oferecido. Só "available" quando a resposta é 200 com
+ * onlineAvailable exatamente true; qualquer outra coisa (false, erro HTTP, JSON inesperado, rede, tempo esgotado)
+ * nunca habilita o PIX.
+ */
+export async function fetchPaymentAvailability() {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), AVAILABILITY_TIMEOUT_MS);
+    try {
+        const response = await fetch(`${CONFIG.API_BASE_URL}/payments/availability`, {
+            signal: controller.signal,
+            cache: 'no-store',
+        });
+        if (!response.ok) return 'unknown';
+        const body = await response.json();
+        if (body?.onlineAvailable === true) return 'available';
+        if (body?.onlineAvailable === false) return 'unavailable';
+        return 'unknown';
+    } catch {
+        return 'unknown';
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 export async function createOrder(payload) {
     const response = await fetch(`${CONFIG.API_BASE_URL}/orders`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
     });
-
-    if (!response.ok) {
-        const apiError = await response.json();
-        throw new ApiRequestError(apiError);
-    }
-
-    return response.json();
+    return parseOrThrow(response);
 }
 
 export async function fetchOrder(orderCode) {
-    const response = await fetch(`${CONFIG.API_BASE_URL}/orders/${encodeURIComponent(orderCode)}`);
+    return parseOrThrow(await fetch(`${CONFIG.API_BASE_URL}/orders/${encodeURIComponent(orderCode)}`));
+}
 
-    if (!response.ok) {
-        const apiError = await response.json();
-        throw new ApiRequestError(apiError);
-    }
+/** Cria (ou devolve) a cobrança PIX do pedido online. O valor é sempre o do backend. */
+export async function createPayment(orderCode) {
+    const response = await fetch(`${CONFIG.API_BASE_URL}/orders/${encodeURIComponent(orderCode)}/payment`, {
+        method: 'POST',
+    });
+    return parseOrThrow(response);
+}
 
-    return response.json();
+/** Consulta o pagamento mais recente do pedido (polling); o backend também o reconcilia com o provedor. */
+export async function fetchPayment(orderCode) {
+    return parseOrThrow(await fetch(`${CONFIG.API_BASE_URL}/orders/${encodeURIComponent(orderCode)}/payment`));
 }

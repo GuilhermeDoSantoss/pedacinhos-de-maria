@@ -9,9 +9,13 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.index.Index;
 import org.springframework.data.mongodb.core.index.IndexOperations;
+import org.springframework.data.mongodb.core.index.PartialIndexFilter;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.List;
 
 /**
  * Garante que os índices essenciais existam ao subir a aplicação, incluindo
@@ -22,10 +26,11 @@ import java.time.Duration;
  * Owner deve poder ajustar (30/60/90 dias) — ver `updateRetentionDays`.
  * MongoDB permite alterar o `expireAfterSeconds` de um índice TTL já
  * existente via o comando `collMod`, sem recriar o índice nem dar downtime.
- * Esse método fica pronto para ser chamado pelo endpoint de admin quando a
- * Fase de Admin Panel for implementada — não expomos endpoint nenhum agora
- * porque ainda não existe tela de admin que o justifique.
+ * Esse método fica pronto para ser chamado por um futuro endpoint de admin
+ * — não expomos endpoint nenhum agora porque ainda não existe tela de
+ * admin que o justifique.
  */
+@Profile("!p4-ops")
 @Component
 @RequiredArgsConstructor
 @Slf4j
@@ -38,6 +43,10 @@ public class MongoIndexInitializer implements ApplicationRunner {
     private static final String USERS_COLLECTION = "users";
     private static final String EMAIL_FIELD = "email";
 
+    // Confirmado em Payment.java: @Document(collection = "payments").
+    private static final String PAYMENTS_COLLECTION = "payments";
+    private static final String PAYMENT_ID_FIELD = "payment_id";
+
     private final MongoTemplate mongoTemplate;
 
     @Value("${app.order-retention-days}")
@@ -45,11 +54,7 @@ public class MongoIndexInitializer implements ApplicationRunner {
 
     /**
      * INSTRUMENTAÇÃO TEMPORÁRIA (investigação de cold start): mede a
-     * duração total das 6 operações abaixo. Nenhuma delas mudou — mesma
-     * ordem, mesmos índices, mesmas coleções. Só queremos saber se este
-     * runner é ou não um contribuinte relevante para os ~87s de startup
-     * observados em produção, antes de considerar qualquer otimização
-     * (ex.: paralelizar as chamadas independentes).
+     * duração total das operações abaixo.
      */
     @Override
     public void run(ApplicationArguments args) {
@@ -61,6 +66,8 @@ public class MongoIndexInitializer implements ApplicationRunner {
         ensureSideDishDisplayOrderIndex();
         ensureExtraDisplayOrderIndex();
         ensureUserEmailUniqueIndex();
+        ensurePaymentActiveUniqueIndex();
+        ensurePaymentIdUniqueIndex();
 
         long durationMs = (System.nanoTime() - start) / 1_000_000;
         log.info("STARTUP_MONGO_INDEXES duration={}ms", durationMs);
@@ -139,5 +146,46 @@ public class MongoIndexInitializer implements ApplicationRunner {
     private void ensureUserEmailUniqueIndex() {
         mongoTemplate.indexOps(USERS_COLLECTION).ensureIndex(
                 new Index().named("email_unique").on(EMAIL_FIELD, org.springframework.data.domain.Sort.Direction.ASC).unique());
+    }
+
+    /**
+     * Índice único PARCIAL: garante no máximo um Payment com status ativo
+     * (CREATED ou PENDING) por order_code. Documentos com status terminal
+     * (PAID, FAILED, EXPIRED, CANCELLED, REFUNDED) ficam fora do escopo do
+     * índice — múltiplos pagamentos terminais para o mesmo pedido são
+     * esperados e válidos (histórico de tentativas).
+     *
+     * Sem campo `active` redundante — o filtro do índice referencia
+     * diretamente os valores de PaymentStatus.activeStates(), evitando uma
+     * segunda fonte de verdade para sincronizar com o status real.
+     */
+    private void ensurePaymentActiveUniqueIndex() {
+        mongoTemplate.indexOps(PAYMENTS_COLLECTION).ensureIndex(
+                new Index()
+                        .named("order_code_active_unique")
+                        .on("order_code", org.springframework.data.domain.Sort.Direction.ASC)
+                        .unique()
+                        .partial(PartialIndexFilter.of(
+                                Criteria.where("status").in(List.of("CREATED", "PENDING")))));
+    }
+
+    /**
+     * Índice único TOTAL (não parcial) sobre payment_id — diferente do
+     * índice acima, que é parcial e sobre order_code. paymentId é um UUID
+     * gerado uma vez por tentativa (CreatePaymentUseCase); a unicidade já é
+     * garantida na prática pela aleatoriedade do UUID, então este índice é
+     * defesa em profundidade (mesmo raciocínio de order_code_unique e
+     * email_unique acima), não uma regra de negócio nova.
+     *
+     * Justificativa de performance para introduzir isso agora: até a Fase 1,
+     * PaymentRepository.findByPaymentId() era exercitado quase só em teste —
+     * a partir da Fase 2, é o caminho de consulta usado por TODO evento de
+     * pagamento recebido via /internal/payments/{paymentId}/events, passando
+     * a ser uma consulta de alta frequência. Sem este índice, cada chamada
+     * faria collection scan.
+     */
+    private void ensurePaymentIdUniqueIndex() {
+        mongoTemplate.indexOps(PAYMENTS_COLLECTION).ensureIndex(
+                new Index().named("payment_id_unique").on(PAYMENT_ID_FIELD, org.springframework.data.domain.Sort.Direction.ASC).unique());
     }
 }

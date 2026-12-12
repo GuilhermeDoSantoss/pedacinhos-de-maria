@@ -247,6 +247,27 @@ body {
     text-decoration: underline;
 }
 
+.ticket__contact:disabled {
+    opacity: 0.6;
+    cursor: wait;
+    text-decoration: none;
+}
+
+.ticket__notify-status {
+    font-size: 0.85rem;
+    line-height: 1.35;
+    color: var(--color-text-muted);
+    margin-bottom: var(--space-xs);
+}
+
+.ticket__notify-status--ok {
+    color: var(--color-ready);
+}
+
+.ticket__notify-status--error {
+    color: var(--color-timer-red);
+}
+
 .ticket__cutlery,
 .ticket__observation {
     font-size: 0.9rem;
@@ -277,6 +298,103 @@ body {
     opacity: 0.9;
 }
 
+/* ---------- Recusa de avisos por WhatsApp (C2-E3c) ---------- */
+
+.board__header {
+    flex-wrap: wrap;
+}
+
+.optout-form {
+    margin-left: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.85rem;
+}
+
+.optout-form + .board__logout {
+    margin-left: 0;
+}
+
+.optout-form__label {
+    color: var(--color-text-muted);
+}
+
+.optout-form__row {
+    display: flex;
+    gap: 0.4rem;
+}
+
+.optout-form__input {
+    width: 11rem;
+    min-height: 44px;
+    padding: 0 var(--space-xs);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    font: inherit;
+    text-transform: uppercase;
+}
+
+.optout-form__submit {
+    min-height: 44px;
+    padding: 0 var(--space-sm);
+    font-size: 0.85rem;
+    background: var(--color-surface-elevated);
+    color: var(--color-text);
+    border: 1px solid var(--color-border);
+}
+
+.optout-form__status--ok,
+.ticket__optout-status--ok {
+    color: var(--color-ready);
+}
+
+.optout-form__status--error,
+.ticket__optout-status--error {
+    color: var(--color-timer-red);
+}
+
+.ticket__optout {
+    margin-top: var(--space-sm);
+    padding-top: var(--space-xs);
+    border-top: 1px dashed var(--color-border);
+}
+
+.ticket__optout-button {
+    width: 100%;
+    min-height: 44px;
+    padding: var(--space-xs);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--color-text-muted);
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+
+.ticket__optout-button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.ticket__optout-status {
+    font-size: 0.85rem;
+    line-height: 1.35;
+    margin-top: 0.25rem;
+    color: var(--color-text-muted);
+}
+
+.ticket__contact:disabled[aria-disabled="true"] {
+    cursor: not-allowed;
+}
+
+.optout-form__input:focus-visible,
+.optout-form__submit:focus-visible,
+.ticket__optout-button:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+}
+
 /* ---------- Responsivo ---------- */
 
 @media (max-width: 1100px) {
@@ -293,5 +411,20 @@ body {
 
     .board__header {
         padding: var(--space-md);
+    }
+
+    .optout-form {
+        margin-left: 0;
+        width: 100%;
+        order: 3;
+    }
+
+    .optout-form + .board__logout {
+        margin-left: auto;
+    }
+
+    .optout-form__input {
+        flex: 1;
+        width: auto;
     }
 }

@@ -101,6 +101,9 @@ public class Order {
 
     private PaymentMethod paymentMethod;
 
+    /** Nulo em pedidos anteriores à Fase 6: getPaymentMode() os trata como AT_COUNTER. */
+    private PaymentMode paymentMode;
+
     private OrderStatus status;
 
     /**
@@ -113,10 +116,36 @@ public class Order {
     private String phoneNumber;
 
     /**
-     * Base de cálculo do timer de preparo (ver TimerCalculator) e também o
-     * campo indexado pelo TTL index que expira pedidos antigos automaticamente.
+     * Momento da criação do pedido e campo indexado pelo TTL index que expira
+     * pedidos antigos automaticamente. O timer de preparo usa timerBase().
      */
     private Instant createdAt;
 
     private Instant updatedAt;
+
+    /**
+     * Instante em que o pedido foi liberado para a cozinha. Só é preenchido em
+     * pedidos ONLINE, quando o pagamento é confirmado; fica nulo para pedidos de
+     * balcão e documentos antigos (timerBase() cai em createdAt).
+     */
+    private Instant confirmedAt;
+
+    /**
+     * Autorização do cliente para o aviso de pedido pronto por WhatsApp. Nulo = não autorizou (inclusive pedidos
+     * anteriores a este campo). Gravado só na criação e nunca alterado: a revogação fica em registro próprio,
+     * porque este documento é regravado por inteiro a cada mudança de status.
+     */
+    private WhatsAppConsent whatsappConsent;
+
+    public PaymentMode getPaymentMode() {
+        return paymentMode == null ? PaymentMode.AT_COUNTER : paymentMode;
+    }
+
+    /**
+     * Base do timer de preparo (ver TimerCalculator) e da ordem no quadro da
+     * cozinha: o tempo só conta a partir de quando a cozinha recebe o pedido.
+     */
+    public Instant timerBase() {
+        return confirmedAt != null ? confirmedAt : createdAt;
+    }
 }
