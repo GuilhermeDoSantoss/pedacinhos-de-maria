@@ -17,61 +17,49 @@ oferecido depois de homologado; hoje a criação de cobranças está fechada por
   pedido fica em `PENDING_PAYMENT` e nunca chega à cozinha. O app deve consultar a disponibilidade antes de
   oferecer o PIX; esse consumo ainda não está implementado.
 
-## Criação e redirecionamento (Checkout Pro)
+## Criação e exibição (PIX Copia e Cola)
 
-`POST /api/v1/orders/{code}/payment` devolve a cobrança com `checkoutUrl` (e `copyPaste`/`qrCode` nulos).
+`POST /api/v1/orders/{code}/payment` devolve a cobrança com `copyPaste` (o código PIX) e `expiresAt`. `qrCode` e
+`checkoutUrl` vêm nulos; o app ignora `checkoutUrl` e nunca redireciona.
 
-1. O app só redireciona a um `checkoutUrl` https de domínio `mercadopago.com.br` ou `mercadopago.com`, sem
-   credenciais embutidas e sem porta fora do padrão; qualquer outro valor é recusado.
-2. Antes de redirecionar, o app guarda no aparelho apenas o código do pedido (3 horas de validade).
-3. Não há formulário de e-mail no restaurante. O Mercado Pago, no seu ambiente, pode pedir dados ao comprador:
-   isso ainda não foi verificado (ver homologação).
-4. O mesmo endpoint, consultado por `GET /api/v1/orders/{code}/payment`, devolve o `checkoutUrl` da cobrança
-   ativa, para o cliente voltar ao pagamento.
+1. O app mostra o código como texto, com o botão de copiar, só quando o status é `PENDING` e o código começa por
+   `000201`, tem de 40 a 1.024 caracteres e nenhuma quebra de linha. Fora disso, avisa que o PIX está indisponível.
+2. Não há formulário de e-mail, CPF, login ou cadastro, e nenhum dado do comprador é enviado ao provedor.
+3. Ao criar a cobrança, o app guarda no aparelho apenas o código do pedido (3 horas de validade).
+4. `GET /api/v1/orders/{code}/payment` devolve a cobrança ativa (404 quando não há). O app consulta a cada 4 s
+   enquanto espera; repetir o `POST` devolve a cobrança existente, sem criar outra.
 
-## Retorno do checkout
+## Confirmação
 
-O backend envia a mesma URL de retorno para sucesso, pendente e falha (`app.mercadopago.checkout.return-url`,
-https, a página do Customer App) com retorno automático. O Mercado Pago acrescenta parâmetros à URL.
-
-- Voltar do checkout, a página de sucesso e os parâmetros da URL **não confirmam** o pagamento: o app descarta os
-  parâmetros e só consulta o backend.
-- Ao carregar a página com um pedido guardado, o app consulta o pedido: sem pagamento, volta à tela de pagamento
-  sem criar cobrança; com o pedido liberado (`RECEIVED`, `PREPARING`, `READY`, `DELIVERED`), abre a confirmação;
-  `CANCELLED` ou desconhecido, limpa a lembrança.
-- A confirmação só abre quando o pedido saiu de `PENDING_PAYMENT` para um estado liberado. Pagamento aprovado com
-  pedido cancelado é tratado como caso para o atendente.
+- O navegador nunca confirma pagamento: copiar o código, o cronômetro e qualquer estado local são só informativos.
+- A confirmação só abre quando o backend devolve `PAID` e o pedido saiu de `PENDING_PAYMENT` para um estado
+  liberado (`RECEIVED`, `PREPARING`, `READY`, `DELIVERED`). Pagamento aprovado com pedido cancelado é tratado como
+  caso para o atendente.
+- Ao recarregar a página com um pedido guardado, o app só consulta: com cobrança, volta à tela do PIX; sem
+  cobrança, oferece gerá-la por clique; pedido `CANCELLED` ou desconhecido, limpa a lembrança.
 
 ## Configuração (sem valores secretos)
 
 | Propriedade | Padrão | Efeito |
 |---|---|---|
-| `app.payment.provider` | vazio | `mercadopago`, `fake` ou vazio. Vazio: nenhum provedor, PIX fechado. Outro valor: a aplicação não sobe. |
-| `app.payment.online.creation-enabled` | `false` | Autoriza criar cobranças novas com o provedor real. Com vazio ou `fake` a combinação é rejeitada. |
+| `app.payment.provider` | vazio | `openpix`, `fake` ou vazio. Vazio: nenhum provedor, PIX fechado. `mercadopago` é legado: só consulta e cancela cobranças antigas, nunca cria. Outro valor: a aplicação não sobe. |
+| `app.payment.online.creation-enabled` | `false` | Autoriza criar cobranças novas, só com `openpix`. Com vazio, `fake` ou `mercadopago` a combinação é rejeitada. |
 | `app.payment.simulation.allowed` | `false` | Autoriza o gateway simulado; exige perfil `dev` ou `test` e é recusada com `prod` ou `RENDER`. |
-| `app.mercadopago.checkout.return-url` | vazio | URL https para onde o comprador volta. Sem ela o gateway não declara capacidade. |
-| `app.mercadopago.checkout.not-allowed-types` | `credit_card,debit_card,ticket,account_money,wallet` | Tipos excluídos do checkout. Os cinco são obrigatórios (faltando algum, o gateway não declara capacidade); `digital_wallet` não é um valor válido (carteiras digitais usam `wallet`); `bank_transfer` e `pix` nunca podem constar. Outros tipos da conta entram aqui depois da conferência no Sandbox. |
-| `app.mercadopago.checkout.not-allowed-ids` | vazio | Ids de meios a excluir (por exemplo, outro método de `bank_transfer` além do `pix`). Nunca pode conter `pix`. Só vai ao provedor quando preenchido. |
-| `app.mercadopago.connect-timeout-ms` / `read-timeout-ms` | `5000` / `10000` | Timeouts das chamadas ao Mercado Pago. |
+| `app.openpix.base-url` (`APP_OPENPIX_BASE_URL`) | vazio | Endereço https da API da OpenPix (sandbox ou produção). Sem ele o gateway não declara capacidade. |
+| `app.openpix.app-id` (`APP_OPENPIX_APP_ID`) | vazio | AppID da conta, **segredo**: só em variável de ambiente, nunca no Git. Sem ele o gateway não declara capacidade. |
+| `app.openpix.connect-timeout-ms` / `read-timeout-ms` | `5000` / `10000` | Timeouts das chamadas à OpenPix. |
+
+Na Webhook Lambda: `OPENPIX_WEBHOOK_PUBLIC_KEY` (chave pública do webhook, do mesmo ambiente da conta).
 
 Simulação local: `APP_PAYMENT_PROVIDER=fake`, `APP_PAYMENT_SIMULATION_ALLOWED=true`, `SPRING_PROFILES_ACTIVE=dev`.
 
 ## Homologação (pendente)
 
-Nada abaixo foi executado. O teste `MercadoPagoCheckoutProSandboxIT` está pronto, mas inerte.
+Nada abaixo foi executado. A OpenPix está aprovada só para desenvolvimento e sandbox.
 
-1. Credenciais de TESTE e uma URL de retorno https. Nunca credenciais de produção.
-2. Executar o teste de Sandbox (variáveis descritas no próprio arquivo). Ele cria orders sem `payer`, repete a
-   criação com a mesma chave, tenta a mesma chave com outro valor, consulta, cancela, lista os meios de pagamento da
-   conta e grava `target/mp-checkout-pro-contract-report.json`.
-3. Conferir no relatório: criação aceita sem `payer`; `paymentTypes.onlyBankTransferRemains=true` (se for `false`, a
-   lista de tipos excluídos precisa ser ajustada); `paymentTypes.bankTransferIdsOtherThanPix` vazio (se houver ids,
-   conferir no checkout e usar `not-allowed-ids`); `currency` presente na consulta; mesma chave com o mesmo corpo
-   devolve a mesma order; mesma chave com outro corpo é recusada; cancelamento aceito.
-4. Com um comprador de TESTE, no navegador (o relatório traz o `manualChecklist`): anotar se o Mercado Pago pede
-   e-mail ou login, quais meios aparecem, se o PIX de teste conclui, o `payment_method` e o valor pago finais, o
-   retorno ao Customer App e a notificação recebida pelo webhook. Se o checkout exigir e-mail, ou se outros meios
-   continuarem disponíveis, isso é uma limitação do contrato a registrar, não algo a contornar.
-5. O normalizador do webhook aceita `type=order` com `data.id`, `external_reference`, `status` e `status_detail`; a
-   notificação real do Checkout Pro precisa ser comparada com esse formato. O pipeline AWS não foi alterado.
-6. Só então ligar `app.payment.online.creation-enabled=true`, com a URL de retorno configurada.
+1. Conta de sandbox da Woovi, com AppID e chave pública do webhook de TESTE. Nunca credenciais de produção.
+2. Conferir no sandbox: criação sem `customer`; `return_existing` devolvendo a mesma cobrança; valor bruto na
+   consulta; efeito do `DELETE` e a consulta seguinte; cobrança vencida; formato e assinatura reais do webhook.
+3. Fluxo completo com cobrança simulada: código exibido no app, webhook recebido, consulta, pedido liberado para a
+   cozinha.
+4. Só então ligar `app.payment.online.creation-enabled=true`.

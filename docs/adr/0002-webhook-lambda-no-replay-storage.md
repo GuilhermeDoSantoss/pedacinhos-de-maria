@@ -1,5 +1,7 @@
 # ADR-0002 — Webhook Lambda sem armazenamento próprio de replay
 
+> **Situação (dez/2026):** a decisão (sem armazenamento de replay; webhook é só dica) continua em vigor. A assinatura descrita abaixo é a do Mercado Pago e foi **substituída** pela da OpenPix (ADR-0010 e `contracts.md`): RSA-SHA256 sobre o corpo bruto, sem `ts`, portanto sem janela de tempo.
+
 ## Contexto
 O Mercado Pago pode reenviar notificações, e um atacante pode capturar e reenviar uma. A assinatura oficial (`x-signature: ts={ms},v1={hmac}`) cobre apenas o manifesto `id:{data.id da query};request-id:{x-request-id};ts:{ts};`. **O corpo não é assinado.**
 

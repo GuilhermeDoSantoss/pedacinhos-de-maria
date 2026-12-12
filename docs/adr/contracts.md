@@ -1,15 +1,16 @@
 # Contratos do pipeline de pagamentos
 
-## 1. Mercado Pago → API Gateway → Webhook Lambda
-`POST /webhooks/mercadopago?data.id={orderId}&type=order` (HTTP API, payload v2).
-- Headers: `x-signature: ts={ms},v1={hex}`, `x-request-id`. `x-retry` é só informativo.
-- Assinatura: `v1 = HMAC-SHA256(chave do webhook, "id:{data.id da query};request-id:{x-request-id};ts:{ts};")`, em hex. O `ts` precisa estar dentro de 300 s (`WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS`). O corpo **não** é assinado.
-- Corpo (campos usados): `type="order"`, `action`, `date_created`, `live_mode`, `data.id` (igual ao da query), `data.external_reference` (= `paymentId`), `data.status`, `data.status_detail`, `data.transactions.payments[0].id`.
-- Respostas: 200 publicado ou sem ação; 401 assinatura inválida ou `data.id` adulterado; 400 JSON ilegível ou campo obrigatório ausente; 500 falha de SQS ou configuração.
-- Mapeamento: `processed`+`accredited` → `PAYMENT_APPROVED`; `expired` ou detalhe `expired` → `PAYMENT_EXPIRED`; `canceled` → `PAYMENT_CANCELLED`; `failed` → `PAYMENT_FAILED`; demais estados → ignorados (200). *Mapeamento de `canceled`/`failed` sem `expired` ainda não confirmado em compra de teste.*
+Fluxo: Customer App → Spring Boot → OpenPix → webhook-lambda → SQS → consumer-lambda → Spring Boot → confirmação financeira → cozinha. **O webhook sozinho nunca confirma pagamento**: ele só leva o Spring a consultar a cobrança na OpenPix (`GET /api/v1/charge/{paymentId}`), e é essa consulta autenticada que decide.
+
+## 1. OpenPix → API Gateway → Webhook Lambda
+`POST /webhooks/openpix` (HTTP API, payload v2).
+- Header: `x-webhook-signature`, assinatura RSA-SHA256 do **corpo bruto**, em Base64. Verificada com a chave pública do webhook do mesmo ambiente da conta (`OPENPIX_WEBHOOK_PUBLIC_KEY`, parâmetro `OpenPixWebhookPublicKey`).
+- Corpo (campos usados): `event`, `charge.correlationID` (= `paymentId`), `charge.status`. Nenhum outro campo sai da Lambda.
+- Respostas: 200 publicado ou sem ação; 401 assinatura ausente ou inválida; 400 corpo ilegível ou sem referência; 413 corpo acima de 256 KiB; 500 falha de SQS ou configuração.
+- Mapeamento: `OPENPIX:CHARGE_COMPLETED` e `OPENPIX:CHARGE_COMPLETED_NOT_SAME_CUSTOMER_PAYER` → `PAYMENT_APPROVED`; `OPENPIX:CHARGE_EXPIRED` → `PAYMENT_EXPIRED`; demais eventos → ignorados (200). *Formato real do webhook ainda não conferido em sandbox.*
 
 ## 2. Webhook Lambda → SQS (`NormalizedPaymentEvent`, `schemaVersion: 1`)
-`schemaVersion`, `providerEventId` (`{orderId}:{eventType}`), `paymentId`, `eventType`, `occurredAt` (ISO-8601 UTC), `provider` (`MERCADOPAGO`), `payload` = `{orderId, action, orderStatus, orderStatusDetail, providerPaymentId, liveMode}`. Atributo de mensagem `eventType`, só para métricas.
+`schemaVersion`, `providerEventId` (`{paymentId}:{eventType}`), `paymentId`, `eventType`, `occurredAt` (ISO-8601 UTC), `provider` (`OPENPIX`), `payload` = `{event, chargeStatus}`. Atributo de mensagem `eventType`, só para métricas.
 
 ## 3. SQS → Consumer Lambda
 Batch size 1, `maxReceiveCount` 5, visibility 60 s, DLQ 14 dias. O Consumer valida o contrato (`eventValidator.ts`): `schemaVersion` 1, `providerEventId`, `paymentId` (`^[A-Za-z0-9_-]{1,64}$`), `provider`, `occurredAt` válida, `eventType` ∈ {APPROVED, FAILED, EXPIRED, CANCELLED}. Qualquer falha relança a mensagem (ADR-0007).

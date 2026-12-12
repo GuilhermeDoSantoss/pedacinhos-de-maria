@@ -1,5 +1,7 @@
 # ADR 0009 — Criação de cobranças online fechada por padrão, separada da reconciliação
 
+> **Situação (dez/2026):** itens 1 a 4 em vigor. Os itens 5 (Checkout Pro) e 6 (timeouts do Mercado Pago) valem só para a consulta de cobranças antigas: pelo **ADR-0010**, quem cria cobranças é a OpenPix, com PIX Copia e Cola na própria página, e o Mercado Pago não cria mais nenhuma.
+
 ## Contexto
 
 O gateway simulado era ativado por padrão quando `app.payment.provider` não existia, e o PIX transparente do
