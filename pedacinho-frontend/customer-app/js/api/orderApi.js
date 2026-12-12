@@ -65,19 +65,63 @@ export async function createOrder(payload) {
     return parseOrThrow(response);
 }
 
-export async function fetchOrder(orderCode) {
-    return parseOrThrow(await fetch(`${CONFIG.API_BASE_URL}/orders/${encodeURIComponent(orderCode)}`));
+
+/**
+ * A requisição não respondeu dentro do limite. NÃO diz nada sobre o pedido nem sobre o pagamento: a cobrança pode
+ * ter sido criada (ou paga) e só a resposta ter se perdido. Quem recebe este erro consulta o backend; nunca presume.
+ */
+export class RequestTimeoutError extends Error {
+    constructor() {
+        super('Tempo de resposta esgotado');
+    }
+}
+
+// Limites das chamadas de pagamento. O backend espera o provedor por até 15 s (5 s de conexão + 10 s de leitura).
+// Criar: o dobro disso. Consultar (que também reconcilia com o provedor): 15 s mais uma folga de rede.
+// Não cobrem o servidor acordando do zero (cerca de 90 s): nesse caso a chamada termina aqui e o cliente
+// consulta de novo, em vez de olhar para uma tela parada por um minuto e meio.
+const CREATE_PAYMENT_TIMEOUT_MS = 30_000;
+const FETCH_PAYMENT_TIMEOUT_MS = 20_000;
+// Ler o pedido é só uma leitura no banco, sem chamada ao provedor: 15 s já é folga larga para rede móvel.
+const FETCH_ORDER_TIMEOUT_MS = 15_000;
+
+/**
+ * Chamada com tempo limite, incluindo a leitura do corpo. No limite, cancela a requisição e rejeita
+ * com RequestTimeoutError; falha de rede e resposta HTTP de erro continuam chegando como antes. O timer é sempre
+ * liberado, e a resposta que chegar depois do limite é descartada.
+ */
+async function requestWithTimeout(path, method, timeoutMs) {
+    const controller = new AbortController();
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+            controller.abort();
+            reject(new RequestTimeoutError());
+        }, timeoutMs);
+    });
+    const call = fetch(`${CONFIG.API_BASE_URL}${path}`, {
+        method,
+        signal: controller.signal,
+    }).then(parseOrThrow);
+    call.catch(() => {}); // se o limite vencer primeiro, a falha tardia da chamada não fica sem tratamento
+    try {
+        return await Promise.race([call, timeout]);
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 /** Cria (ou devolve) a cobrança PIX do pedido online. O valor é sempre o do backend. */
-export async function createPayment(orderCode) {
-    const response = await fetch(`${CONFIG.API_BASE_URL}/orders/${encodeURIComponent(orderCode)}/payment`, {
-        method: 'POST',
-    });
-    return parseOrThrow(response);
+export function createPayment(orderCode) {
+    return requestWithTimeout(`/orders/${encodeURIComponent(orderCode)}/payment`, 'POST', CREATE_PAYMENT_TIMEOUT_MS);
 }
 
 /** Consulta o pagamento mais recente do pedido (polling); o backend também o reconcilia com o provedor. */
-export async function fetchPayment(orderCode) {
-    return parseOrThrow(await fetch(`${CONFIG.API_BASE_URL}/orders/${encodeURIComponent(orderCode)}/payment`));
+export function fetchPayment(orderCode) {
+    return requestWithTimeout(`/orders/${encodeURIComponent(orderCode)}/payment`, 'GET', FETCH_PAYMENT_TIMEOUT_MS);
+}
+
+/** Lê o pedido (retomada ao recarregar a página e confirmação depois do pagamento). */
+export function fetchOrder(orderCode) {
+    return requestWithTimeout(`/orders/${encodeURIComponent(orderCode)}`, 'GET', FETCH_ORDER_TIMEOUT_MS);
 }

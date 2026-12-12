@@ -27,6 +27,7 @@ const { initOrderForm, selectMeal } = await import('../js/modules/orderForm.js')
 // 10:00 no horário local: o horário de retirada 12:00 é válido.
 const START = new Date(2026, 10, 5, 10, 0, 0).getTime();
 const MP_URL = 'https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=123-abc';
+const PIX_CODE = '00020101021226950014br.gov.bcb.pix2573api.openpix.com.br/api/testaccount/qr/v1/FICTICIO0000000000000000000000005204000053039865406028.905802BR5914PEDACINHO_TEST6009Sao_Paulo6304ABCD';
 const meal = { id: 'm1', name: 'Feijoada', description: '', price: 25, estimatedPrepTimeMinutes: 15, requiresSideDish: false };
 const flush = async () => { for (let i = 0; i < 8; i += 1) await new Promise((r) => setImmediate(r)); };
 const tick = async (ms) => {
@@ -65,7 +66,7 @@ function installFetch() {
         }
         if (key === 'POST /orders/AB12CD/payment' || key === 'GET /orders/AB12CD/payment') {
             return json(200, { paymentId: 'p1', orderCode: 'AB12CD', amount: 25, status: 'PENDING', checkoutUrl: MP_URL,
-                copyPaste: null, qrCode: null, reviewRequired: false,
+                copyPaste: PIX_CODE, qrCode: null, reviewRequired: false,
                 createdAt: new Date(Date.now()).toISOString(), expiresAt: new Date(Date.now() + 300_000).toISOString() });
         }
         throw new Error(`rota não prevista: ${key}`);
@@ -105,7 +106,7 @@ async function reachPaymentStep() {
 
 // ---------------------------------------------------------------- disponível
 
-test('PIX disponível: a opção aparece habilitada e o pedido online segue para o checkout', async () => {
+test('PIX disponível: a opção aparece habilitada e o pedido online mostra o Copia e Cola na própria página', async () => {
     await reachPaymentStep();
     assert.equal($('#payment-mode-online').disabled, false);
     assert.ok(!visible('#payment-online-note'));
@@ -119,6 +120,10 @@ test('PIX disponível: a opção aparece habilitada e o pedido online segue para
     assert.ok(calls.includes('POST /orders/AB12CD/payment'));
     assert.ok(visible('#step-pix'));
     assert.equal(document.querySelector('#step-pix input'), null, 'nenhum campo de e-mail');
+    assert.equal($('#step-pix .pix__code').textContent, PIX_CODE);
+    await tick(20_000);
+    assert.deepEqual(visited, [], 'o checkoutUrl devolvido pelo backend nunca é aberto');
+    assert.doesNotMatch(document.body.textContent, /Mercado Pago/);
     assert.equal(availabilityCalls(), 1, 'uma única consulta para a tela, o clique e o envio');
 });
 

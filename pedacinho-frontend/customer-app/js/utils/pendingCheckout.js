@@ -1,6 +1,6 @@
 /**
- * Guarda no aparelho só o código do pedido que foi enviado ao checkout, para o cliente reencontrá-lo ao voltar
- * do Mercado Pago. Nunca guarda dados pessoais, código PIX, valores nem credenciais. Expira sozinho.
+ * Guarda no aparelho só o código do pedido que está aguardando o PIX, para o cliente reencontrá-lo se a página
+ * for recarregada ou reaberta. Nunca guarda dados pessoais, código PIX, valores nem credenciais. Expira sozinho.
  */
 const KEY = 'pedacinho.pendingCheckout.v1';
 const TTL_MS = 3 * 60 * 60 * 1000;

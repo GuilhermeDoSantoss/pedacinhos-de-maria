@@ -465,23 +465,25 @@ async function handleSubmit() {
 }
 
 /**
- * Cliente de volta do checkout do Mercado Pago, ou com a página recarregada: reencontra o pedido enviado ao
- * checkout e só CONSULTA. Pedido ainda sem pagamento volta à tela de pagamento sem criar cobrança nova; a
- * confirmação só abre quando o backend liberou o pedido. A página de retorno e os parâmetros da URL não provam
- * pagamento e são descartados.
+ * Página recarregada ou reaberta: reencontra o pedido que aguardava o PIX e só CONSULTA. Pedido ainda sem
+ * pagamento volta à tela do PIX sem criar cobrança nova; a confirmação só abre quando o backend liberou o
+ * pedido. Nada na URL é lido: parâmetros não provam pagamento.
  */
 export async function resumePendingCheckout() {
     const orderCode = loadPendingCheckout();
     if (!orderCode) return;
-    if (window.location.search) {
-        window.history.replaceState(null, '', window.location.pathname);
-    }
 
     let order;
     try {
         order = await fetchOrder(orderCode);
     } catch (err) {
-        if (err instanceof ApiRequestError && (err.status === 404 || err.status === 400)) clearPendingCheckout();
+        if (err instanceof ApiRequestError && (err.status === 404 || err.status === 400)) {
+            forgetPendingCheckout();
+        } else {
+            // Sem resposta, sem rede ou erro do servidor: nada se sabe sobre o pedido. A lembrança fica, nada é
+            // criado, e o cliente decide quando consultar de novo.
+            showResumeFailed();
+        }
         return;
     }
 
@@ -491,8 +493,30 @@ export async function resumePendingCheckout() {
     } else if (RELEASED_ORDER_STATUSES.has(order.status)) {
         showConfirmation(order);
     } else {
-        clearPendingCheckout();
+        forgetPendingCheckout();
     }
+}
+
+/** O pedido lembrado não existe mais ou já terminou: apaga a lembrança e, se o aviso de falha estava aberto, volta ao cardápio. */
+function forgetPendingCheckout() {
+    clearPendingCheckout();
+    if (currentStep === 'pix') goToStep('menu');
+}
+
+function showResumeFailed() {
+    let used = false;
+    const retry = () => {
+        if (used) return;
+        used = true;
+        resumePendingCheckout();
+    };
+    const box = qs('#step-pix');
+    box.innerHTML = '';
+    box.append(
+        createElement('h2', { className: 'step__title' }, ['Não conseguimos recuperar o seu pedido agora.']),
+        createElement('button', { className: 'btn btn--primary pix__copy', type: 'button', onClick: retry }, ['Tentar de novo']),
+    );
+    goToStep('pix');
 }
 
 function showConfirmation(order) {
