@@ -37,8 +37,11 @@ globalThis.WebSocket = FakeWebSocket;
 globalThis.window = { location: { hostname: 'localhost', reload: () => { env.reloads += 1; } }, confirm: () => false };
 globalThis.alert = (message) => env.alerts.push(message);
 globalThis.localStorage = { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k) };
-globalThis.setTimeout = (fn, ms) => { env.timeouts.push({ fn, ms }); return env.timeouts.length; };
-globalThis.clearTimeout = () => {};
+// K3: timers fiéis — o clearTimeout remove o timer, para que o limite de tempo de uma requisição HTTP já
+// concluída não apareça como pendência ao lado do timer de reconexão do WebSocket.
+let timerId = 0;
+globalThis.setTimeout = (fn, ms) => { const id = ++timerId; env.timeouts.push({ id, fn, ms }); return id; };
+globalThis.clearTimeout = (id) => { const i = env.timeouts.findIndex((t) => t.id === id); if (i >= 0) env.timeouts.splice(i, 1); };
 const realNow = Date.now.bind(Date);
 Date.now = () => realNow() + env.skew;
 const realConsoleError = console.error;
@@ -256,12 +259,15 @@ test('13. logout durante a reconexão: nada reconecta, nada consulta e a sessão
     socket().drop();
     const old = socket();
     const requestsBefore = env.requests.length;
+    assert.equal(env.timeouts.length, 1, 'a reconexão estava agendada');
+    const scheduledReconnect = env.timeouts[0].fn;
 
     dom.fixed['#logout-button'].click();
     assert.equal(env.reloads, 1);
     assert.equal(storage.get('pedacinho_kitchen_session'), undefined);
 
-    runTimer(); // a reconexão que estava agendada
+    assert.equal(env.timeouts.length, 0, 'o logout cancela a reconexão agendada');
+    scheduledReconnect(); // e, mesmo que o timer disparasse (cancelamento perdido), nada reconecta
     assert.equal(env.sockets.length, 1, 'nenhum WebSocket novo depois do logout');
 
     old.open();

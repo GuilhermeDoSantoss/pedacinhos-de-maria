@@ -148,6 +148,12 @@ function handleAuthError(err) {
     return false;
 }
 
+/** Texto da faixa quando a lista de pedidos não veio. Nunca repete o que o servidor ou o navegador disseram. */
+function ordersFailureText(err, action) {
+    const slow = err?.timeout === true ? 'O servidor demorou para responder. ' : '';
+    return `${slow}Não foi possível ${action} os pedidos. Recarregue a página.`;
+}
+
 async function loadInitialOrders() {
     try {
         const orders = await fetchActiveOrders();
@@ -156,7 +162,7 @@ async function loadInitialOrders() {
     } catch (err) {
         if (sessionEnded || handleAuthError(err)) return;
         console.error('Falha ao carregar pedidos ativos:', err);
-        syncError = 'Não foi possível carregar os pedidos. Recarregue a página.';
+        syncError = ordersFailureText(err, 'carregar');
         renderBoardNotice();
     }
 }
@@ -165,6 +171,9 @@ async function loadInitialOrders() {
  * Recarrega os pedidos ativos do backend e reconcilia o board (ver ColumnManager.sync). Usado quando o
  * WebSocket (re)conecta — eventos perdidos durante a queda não voltam sozinhos — e depois de um conflito
  * de status, que indica que a tela estava desatualizada.
+ *
+ * @returns {Promise<boolean|undefined>} true se o quadro reflete o backend; false se a consulta falhou;
+ * undefined se a resposta foi descartada (sessão encerrada, consulta mais nova em andamento ou 401/403).
  */
 async function syncOrders() {
     const seq = ++syncSeq;
@@ -174,18 +183,19 @@ async function syncOrders() {
     const superseded = () => sessionEnded || seq !== syncSeq;
     try {
         const orders = await fetchActiveOrders();
-        if (superseded()) return;
+        if (superseded()) return undefined;
         columnManager.sync(orders, token);
         syncError = null;
     } catch (err) {
-        if (superseded() || handleAuthError(err)) return;
+        if (superseded() || handleAuthError(err)) return undefined;
         console.error('Falha ao sincronizar pedidos:', err);
-        syncError = 'Não foi possível atualizar os pedidos. Recarregue a página.';
+        syncError = ordersFailureText(err, 'atualizar');
     }
     // A reconexão só conta como concluída aqui. Uma ressincronização feita durante a queda (ex.: após um 409)
     // não tira o aviso de conexão, porque o estado continua 'lost'.
     if (realtime === 'recovering') realtime = 'ok';
     renderBoardNotice();
+    return syncError === null;
 }
 
 async function handleAdvance(orderCode, nextStatus) {
@@ -196,9 +206,22 @@ async function handleAdvance(orderCode, nextStatus) {
         // de o evento do WebSocket chegar. O evento ORDER_STATUS_CHANGED que o backend publica em
         // seguida (para as outras telas conectadas) é idempotente no ColumnManager e não duplica nada.
         const updated = await updateOrderStatus(orderCode, nextStatus);
+        if (sessionEnded) return;
         columnManager.applyServerOrder(updated);
     } catch (err) {
-        if (handleAuthError(err)) return;
+        if (sessionEnded || handleAuthError(err)) return;
+        if (err.status === undefined || err.status >= 500) {
+            // Tempo esgotado, falha de rede ou erro 5xx: o backend pode ou não ter aplicado a mudança (um 500
+            // pode vir depois de o pedido já estar gravado). Nada é repetido sozinho; a tela consulta o backend
+            // uma vez e mostra o que estiver persistido.
+            alert('Não foi possível confirmar se o pedido foi atualizado. A tela vai mostrar a situação atual; '
+                + 'confira o pedido antes de avançar de novo.');
+            if (await syncOrders() === false) {
+                syncError = 'Não foi possível confirmar a situação dos pedidos. Recarregue a página antes de avançar qualquer pedido.';
+                renderBoardNotice();
+            }
+            return;
+        }
         if (err.status === 404 || err.status === 409) {
             // O pedido mudou em outra tela ou deixou de existir: esta tela estava desatualizada.
             alert('Este pedido foi alterado em outro lugar. A tela será atualizada.');

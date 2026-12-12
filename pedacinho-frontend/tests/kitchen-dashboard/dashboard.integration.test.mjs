@@ -43,8 +43,11 @@ globalThis.WebSocket = FakeWebSocket;
 globalThis.window = { location: { hostname: 'localhost', reload: () => { env.reloads += 1; } }, confirm: (message) => { env.confirms.push(message); return env.confirmAnswers.shift() ?? false; } };
 globalThis.alert = (message) => env.alerts.push(message);
 globalThis.localStorage = { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k) };
-globalThis.setTimeout = (fn, ms) => { env.timeouts.push({ fn, ms }); return env.timeouts.length; };
-globalThis.clearTimeout = () => {};
+// K3: timers fiéis — o clearTimeout remove o timer, para que o limite de tempo de uma requisição HTTP já
+// concluída não apareça como pendência ao lado do timer de reconexão do WebSocket.
+let timerId = 0;
+globalThis.setTimeout = (fn, ms) => { const id = ++timerId; env.timeouts.push({ id, fn, ms }); return id; };
+globalThis.clearTimeout = (id) => { const i = env.timeouts.findIndex((t) => t.id === id); if (i >= 0) env.timeouts.splice(i, 1); };
 globalThis.setInterval = (fn, ms) => { env.intervals.push({ fn, ms }); return env.intervals.length; };
 
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
