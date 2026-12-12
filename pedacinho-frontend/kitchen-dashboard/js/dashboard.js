@@ -16,6 +16,16 @@ let optOutFormCode; // undefined: nenhum envio do formulário em andamento; null
 let kitchenTopicSubscribed = false;
 const advancing = new Set(); // pedidos com PATCH de status em andamento (evita clique duplo)
 
+// K1 — o que a faixa #board-error mostra. O tempo real passa por: 'idle' (ainda não conectou), 'lost' (caiu ou a
+// tentativa falhou), 'recovering' (reconectou, aguardando a ressincronização) e 'ok'. O aviso de conexão só sai
+// em 'ok', isto é, depois de a reconexão E a consulta dos pedidos terem dado certo.
+const CONNECTION_LOST_TEXT = 'Conexão com a cozinha interrompida. Tentando reconectar... '
+    + 'Novos pedidos podem não aparecer até a conexão voltar.';
+let realtime = 'idle';
+let syncError = null; // texto da última falha ao carregar/atualizar os pedidos, ou null
+let syncSeq = 0; // só a ressincronização mais recente pode mexer no quadro
+let sessionEnded = false; // logout ou sessão vencida: nada da sessão antiga mexe mais na tela
+
 /**
  * NOVO (Fase 2B): ponto de entrada agora decide entre a tela de auth e a
  * área da cozinha, em vez de ir direto pro gate de início de turno. O board
@@ -45,7 +55,44 @@ function enterKitchenArea() {
     qs('#logout-button')?.addEventListener('click', handleLogout);
 }
 
+/** Encerra o tempo real desta sessão: sem reconexão, sem eventos e sem respostas atrasadas mexendo na tela. */
+function stopRealtime() {
+    sessionEnded = true;
+    stompClient?.disconnect();
+}
+
+function renderBoardNotice() {
+    const banner = qs('#board-error');
+    const text = (realtime === 'lost' || realtime === 'recovering') ? CONNECTION_LOST_TEXT : syncError;
+    if (text) {
+        banner.textContent = text;
+        show(banner);
+    } else {
+        hide(banner);
+    }
+}
+
+/** A conexão caiu, falhou ao abrir ou deu erro de transporte. O wsClient continua tentando sozinho. */
+function handleConnectionLost() {
+    if (sessionEnded) return;
+    if (!hasValidSession()) {
+        // Sem sessão válida não há o que reconectar: volta ao login em vez de insistir com o token vencido.
+        stopRealtime();
+        expireSession();
+        return;
+    }
+    realtime = 'lost';
+    renderBoardNotice();
+}
+
+function expireSession() {
+    alert('Sua sessão expirou. Faça login novamente.');
+    clearSession();
+    window.location.reload();
+}
+
 function handleLogout() {
+    stopRealtime();
     clearSession();
     // Recarregar é a forma mais simples de resetar todo o estado em memória
     // (columnManager, conexão STOMP) sem introduzir um mecanismo de reset
@@ -91,9 +138,7 @@ async function startShift() {
  */
 function handleAuthError(err) {
     if (err.status === 401) {
-        alert('Sua sessão expirou. Faça login novamente.');
-        clearSession();
-        window.location.reload();
+        expireSession();
         return true;
     }
     if (err.status === 403) {
@@ -106,12 +151,13 @@ function handleAuthError(err) {
 async function loadInitialOrders() {
     try {
         const orders = await fetchActiveOrders();
+        if (sessionEnded) return;
         columnManager.init(orders);
     } catch (err) {
-        if (handleAuthError(err)) return;
+        if (sessionEnded || handleAuthError(err)) return;
         console.error('Falha ao carregar pedidos ativos:', err);
-        qs('#board-error').textContent = 'Não foi possível carregar os pedidos. Recarregue a página.';
-        show(qs('#board-error'));
+        syncError = 'Não foi possível carregar os pedidos. Recarregue a página.';
+        renderBoardNotice();
     }
 }
 
@@ -121,17 +167,25 @@ async function loadInitialOrders() {
  * de status, que indica que a tela estava desatualizada.
  */
 async function syncOrders() {
+    const seq = ++syncSeq;
     const token = columnManager.beginSync();
+    // Resposta de uma sessão encerrada, ou ultrapassada por uma ressincronização mais nova, é descartada: uma
+    // lista antiga não pode trazer de volta um pedido que a mais recente já tirou do quadro.
+    const superseded = () => sessionEnded || seq !== syncSeq;
     try {
         const orders = await fetchActiveOrders();
+        if (superseded()) return;
         columnManager.sync(orders, token);
-        hide(qs('#board-error'));
+        syncError = null;
     } catch (err) {
-        if (handleAuthError(err)) return;
+        if (superseded() || handleAuthError(err)) return;
         console.error('Falha ao sincronizar pedidos:', err);
-        qs('#board-error').textContent = 'Não foi possível atualizar os pedidos. Recarregue a página.';
-        show(qs('#board-error'));
+        syncError = 'Não foi possível atualizar os pedidos. Recarregue a página.';
     }
+    // A reconexão só conta como concluída aqui. Uma ressincronização feita durante a queda (ex.: após um 409)
+    // não tira o aviso de conexão, porque o estado continua 'lost'.
+    if (realtime === 'recovering') realtime = 'ok';
+    renderBoardNotice();
 }
 
 async function handleAdvance(orderCode, nextStatus) {
@@ -219,21 +273,29 @@ function connectWebSocket() {
 
     stompClient.connect(
         () => {
+            if (sessionEnded) return;
             // O cliente STOMP já reassina os tópicos existentes a cada reconexão; assinar de novo aqui
             // duplicaria os eventos. Assina só na primeira vez.
             if (!kitchenTopicSubscribed) {
                 stompClient.subscribe('/topic/kitchen-orders', handleKitchenEvent);
                 kitchenTopicSubscribed = true;
             }
-            // A cada conexão pronta (inclusive a primeira e as reconexões), o estado volta do backend.
+            // A cada conexão pronta (inclusive a primeira e as reconexões), o estado volta do backend. Depois
+            // de uma queda, o aviso continua até essa consulta terminar.
+            realtime = realtime === 'lost' ? 'recovering' : 'ok';
             syncOrders();
         },
-        (err) => console.error('Falha na conexão WebSocket:', err),
+        (err) => {
+            console.error('Falha na conexão WebSocket:', err);
+            handleConnectionLost();
+        },
         authHeader,
+        handleConnectionLost,
     );
 }
 
 function handleKitchenEvent(message) {
+    if (sessionEnded) return;
     if (message.order) {
         columnManager.addOrder(message.order);
         return;
