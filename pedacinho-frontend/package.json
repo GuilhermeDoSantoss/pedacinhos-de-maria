@@ -2,6 +2,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:kitchen": "node --test tests/kitchen-dashboard/*.test.mjs"
+    "test:kitchen": "node --test tests/kitchen-dashboard/*.test.mjs",
+    "test:landing": "node --test tests/landing-page/*.test.mjs"
   }
 }
