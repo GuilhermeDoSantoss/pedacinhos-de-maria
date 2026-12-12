@@ -1,79 +1,91 @@
-import { createHmac } from "crypto";
-import { verifyMercadoPagoSignature } from "../src/signatureVerifier";
+import { createSign, generateKeyPairSync, KeyObject } from "crypto";
+import { loadPublicKey, verifyOpenPixSignature } from "../src/signatureVerifier";
 
-const SECRET = "test-webhook-secret";
-const DATA_ID = "ORD01JQ4S4KY8HWQ6NA5PXB65B3D3";
-const REQUEST_ID = "2066ca19-c6f1-498a-be75-1923005edd06";
-const TS = "1742505638683";
+// Chaves fictícias, geradas só para estes testes.
+const provider = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const stranger = generateKeyPairSync("rsa", { modulusLength: 2048 });
 
-function v1(manifest: string, secret = SECRET): string {
-  return createHmac("sha256", secret).update(manifest).digest("hex");
-}
+const pem = (key: KeyObject) => key.export({ type: "spki", format: "pem" }).toString();
+const base64Pem = (key: KeyObject) => Buffer.from(pem(key)).toString("base64");
+const sign = (body: Buffer | string, key: KeyObject = provider.privateKey) =>
+  createSign("sha256").update(body).end().sign(key, "base64");
 
-function input(overrides: Record<string, unknown> = {}) {
-  const manifest = `id:${DATA_ID};request-id:${REQUEST_ID};ts:${TS};`;
-  return {
-    signatureHeader: `ts=${TS},v1=${v1(manifest)}`,
-    requestIdHeader: REQUEST_ID,
-    dataId: DATA_ID,
-    secret: SECRET,
-    toleranceSeconds: 300,
-    nowMs: Number(TS),
-    ...overrides,
-  } as Parameters<typeof verifyMercadoPagoSignature>[0];
-}
+const BODY = Buffer.from('{"event":"OPENPIX:CHARGE_COMPLETED","charge":{"correlationID":"abc"}}', "utf8");
+const publicKey = loadPublicKey(base64Pem(provider.publicKey)) as KeyObject;
 
-describe("verifyMercadoPagoSignature", () => {
-  it("aceita o manifesto exatamente como no exemplo oficial (id em maiúsculas, ts em ms)", () => {
-    expect(verifyMercadoPagoSignature(input())).toBe("VALID");
+describe("loadPublicKey", () => {
+  it("lê a chave no formato documentado (PEM em Base64) e também o PEM direto", () => {
+    expect(loadPublicKey(base64Pem(provider.publicKey))?.asymmetricKeyType).toBe("rsa");
+    expect(loadPublicKey(pem(provider.publicKey))?.asymmetricKeyType).toBe("rsa");
+    expect(loadPublicKey(`  ${base64Pem(provider.publicKey)}\n`)?.asymmetricKeyType).toBe("rsa");
   });
 
-  it("aceita espaços ao redor das partes do header e v1 em maiúsculas", () => {
-    const sig = v1(`id:${DATA_ID};request-id:${REQUEST_ID};ts:${TS};`).toUpperCase();
-    expect(verifyMercadoPagoSignature(input({ signatureHeader: `ts=${TS} , v1=${sig}` }))).toBe("VALID");
+  it.each([
+    ["ausente", undefined],
+    ["vazia", "   "],
+    ["texto qualquer", "nao-e-uma-chave"],
+    ["Base64 que não é PEM", Buffer.from("qualquer coisa").toString("base64")],
+    ["PEM truncado", pem(provider.publicKey).slice(0, 80)],
+  ])("recusa uma chave %s", (_name, configured) => {
+    expect(loadPublicKey(configured)).toBeUndefined();
   });
 
-  it("aceita ts em segundos, mantendo o ts original no manifesto", () => {
-    const ts = "1742505638";
-    const sig = v1(`id:${DATA_ID};request-id:${REQUEST_ID};ts:${ts};`);
-    expect(verifyMercadoPagoSignature(input({ signatureHeader: `ts=${ts},v1=${sig}`, nowMs: 1742505638000 }))).toBe("VALID");
+  it("recusa uma chave privada e uma chave que não é RSA", () => {
+    const privatePem = provider.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const ec = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    expect(loadPublicKey(privatePem)).toBeUndefined();
+    expect(loadPublicKey(Buffer.from(privatePem).toString("base64"))).toBeUndefined();
+    expect(loadPublicKey(pem(ec.publicKey))).toBeUndefined();
+  });
+});
+
+describe("verifyOpenPixSignature", () => {
+  it("aceita a assinatura RSA-SHA256 em Base64 dos bytes exatos do corpo", () => {
+    expect(verifyOpenPixSignature({ signatureHeader: sign(BODY), body: BODY, publicKey })).toBe("VALID");
   });
 
-  it.each(["signatureHeader", "requestIdHeader", "dataId"])("rejeita com %s ausente", (field) => {
-    expect(verifyMercadoPagoSignature(input({ [field]: undefined }))).toBe("MISSING_FIELDS");
+  it("aceita corpo com acentos assinado como bytes UTF-8", () => {
+    const body = Buffer.from('{"comment":"Açaí e pão"}', "utf8");
+    expect(verifyOpenPixSignature({ signatureHeader: sign(body), body, publicKey })).toBe("VALID");
   });
 
-  it.each(["ts=abc,v1=ff", `ts=${TS}`, "v1=ff", "lixo", `ts=${TS},v1=`])("rejeita header malformado: %p", (header) => {
-    expect(verifyMercadoPagoSignature(input({ signatureHeader: header }))).toBe("MALFORMED");
+  it.each([
+    ["ausente", undefined],
+    ["vazia", ""],
+    ["só espaços", "   "],
+  ])("assinatura %s é MISSING", (_name, signatureHeader) => {
+    expect(verifyOpenPixSignature({ signatureHeader, body: BODY, publicKey })).toBe("MISSING");
   });
 
-  it("trata header vazio como campo ausente", () => {
-    expect(verifyMercadoPagoSignature(input({ signatureHeader: "" }))).toBe("MISSING_FIELDS");
+  it.each([
+    ["caracteres fora do Base64", "@@@nao-base64@@@"],
+    ["Base64 URL-safe", sign(BODY).replace(/\+/g, "-").replace(/\//g, "_") + "-_"],
+    ["padding quebrado", "abc"],
+    ["grande demais", "A".repeat(2000)],
+    ["com quebra de linha", `${sign(BODY).slice(0, 20)}\n${sign(BODY).slice(20)}`],
+  ])("assinatura malformada (%s) é MALFORMED", (_name, signatureHeader) => {
+    expect(verifyOpenPixSignature({ signatureHeader, body: BODY, publicKey })).toBe("MALFORMED");
   });
 
-  it("rejeita timestamp fora da tolerância, nos dois sentidos", () => {
-    expect(verifyMercadoPagoSignature(input({ nowMs: Number(TS) + 301_000 }))).toBe("STALE");
-    expect(verifyMercadoPagoSignature(input({ nowMs: Number(TS) - 301_000 }))).toBe("STALE");
-    expect(verifyMercadoPagoSignature(input({ nowMs: Number(TS) + 299_000 }))).toBe("VALID");
+  it("recusa a assinatura de outra chave", () => {
+    expect(verifyOpenPixSignature({ signatureHeader: sign(BODY, stranger.privateKey), body: BODY, publicKey })).toBe("MISMATCH");
   });
 
-  it("respeita a tolerância configurada", () => {
-    expect(verifyMercadoPagoSignature(input({ nowMs: Number(TS) + 600_000, toleranceSeconds: 900 }))).toBe("VALID");
+  it("recusa o corpo alterado depois de assinado, inclusive por um único espaço", () => {
+    const signature = sign(BODY);
+    const tampered = Buffer.from(BODY.toString("utf8").replace('"abc"', '"abd"'), "utf8");
+    const respaced = Buffer.from(BODY.toString("utf8").replace('":{', '": {'), "utf8");
+    expect(verifyOpenPixSignature({ signatureHeader: signature, body: tampered, publicKey })).toBe("MISMATCH");
+    expect(verifyOpenPixSignature({ signatureHeader: signature, body: respaced, publicKey })).toBe("MISMATCH");
   });
 
-  it("rejeita quando data.id, request-id ou secret não são os assinados", () => {
-    expect(verifyMercadoPagoSignature(input({ dataId: "ORD01OUTRA" }))).toBe("MISMATCH");
-    expect(verifyMercadoPagoSignature(input({ dataId: DATA_ID.toLowerCase() }))).toBe("MISMATCH");
-    expect(verifyMercadoPagoSignature(input({ requestIdHeader: "outro-request-id" }))).toBe("MISMATCH");
-    expect(verifyMercadoPagoSignature(input({ secret: "secret-errado" }))).toBe("MISMATCH");
+  it("recusa um Base64 bem formado que não é uma assinatura", () => {
+    const junk = Buffer.alloc(256, 7).toString("base64");
+    expect(verifyOpenPixSignature({ signatureHeader: junk, body: BODY, publicKey })).toBe("MISMATCH");
   });
 
-  it("rejeita assinatura com tamanho diferente sem lançar exceção", () => {
-    expect(verifyMercadoPagoSignature(input({ signatureHeader: `ts=${TS},v1=abc` }))).toBe("MISMATCH");
-  });
-
-  it("rejeita ts adulterado no header (o ts faz parte do manifesto)", () => {
-    const sig = v1(`id:${DATA_ID};request-id:${REQUEST_ID};ts:${TS};`);
-    expect(verifyMercadoPagoSignature(input({ signatureHeader: `ts=${Number(TS) + 1},v1=${sig}`, nowMs: Number(TS) }))).toBe("MISMATCH");
+  it("recusa assinatura HMAC ou SHA-1 no lugar da RSA-SHA256", () => {
+    const sha1 = createSign("sha1").update(BODY).end().sign(provider.privateKey, "base64");
+    expect(verifyOpenPixSignature({ signatureHeader: sha1, body: BODY, publicKey })).toBe("MISMATCH");
   });
 });

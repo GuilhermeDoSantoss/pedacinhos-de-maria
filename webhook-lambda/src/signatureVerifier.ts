@@ -1,49 +1,66 @@
-import { createHmac, timingSafeEqual } from "crypto";
+import { createPublicKey, KeyObject, verify } from "crypto";
 
 /**
- * Verifica a assinatura `x-signature` das notificações do Mercado Pago (Orders API).
+ * Verifica a assinatura `x-webhook-signature` dos webhooks da OpenPix/Woovi.
  *
- * Contrato oficial: header `ts={timestamp em ms},v1={hmac}`; manifesto
- * `id:{data.id da query};request-id:{header x-request-id};ts:{ts};`; v1 = HMAC-SHA256 hex
- * do manifesto com a chave secreta do webhook. O corpo NÃO entra na assinatura: ele é só uma dica
- * não autenticada e o backend deve confirmar o estado consultando o provedor (ADR-0002/0003).
+ * Contrato oficial: assinatura RSA com SHA-256 (sha256WithRSAEncryption) dos bytes do corpo recebido, em
+ * Base64, conferida com a chave pública do ambiente (sandbox e produção têm chaves diferentes). O corpo é
+ * verificado exatamente como chegou: nunca é interpretado nem reserializado antes.
+ *
+ * A assinatura NÃO cobre data nem número de sequência: um webhook autêntico capturado pode ser reapresentado
+ * e continua válido. Não há proteção contra replay aqui; a proteção é o evento ser só um gatilho (o Spring
+ * consulta o provedor antes de mudar qualquer estado) e ser idempotente (providerEventId determinístico).
+ *
  * É um esquema diferente do HMAC interno Consumer→Spring (ADR-0004); nunca misturar.
  */
-export type SignatureResult = "VALID" | "MISSING_FIELDS" | "MALFORMED" | "STALE" | "MISMATCH";
+export type SignatureResult = "VALID" | "MISSING" | "MALFORMED" | "MISMATCH";
 
 export interface SignatureInput {
   signatureHeader: string | undefined;
-  requestIdHeader: string | undefined;
-  dataId: string | undefined;
-  secret: string;
-  toleranceSeconds: number;
-  nowMs?: number;
+  body: Buffer;
+  publicKey: KeyObject;
 }
 
-export function verifyMercadoPagoSignature(input: SignatureInput): SignatureResult {
-  const { signatureHeader, requestIdHeader, dataId, secret, toleranceSeconds } = input;
-  if (!signatureHeader || !requestIdHeader || !dataId) return "MISSING_FIELDS";
+/** RSA de 4096 bits gera 684 caracteres em Base64; acima disso não é uma assinatura. */
+const MAX_SIGNATURE_LENGTH = 1024;
+const STRICT_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const PEM_HEADER = "-----BEGIN PUBLIC KEY-----";
 
-  const { ts, v1 } = parseSignatureHeader(signatureHeader);
-  if (!ts || !v1 || !/^\d{1,16}$/.test(ts)) return "MALFORMED";
+/**
+ * Lê a chave pública CONFIGURADA (variável de ambiente): o PEM em Base64, como a OpenPix publica, ou o PEM
+ * direto. Devolve undefined para qualquer coisa que não seja uma chave pública RSA. A chave nunca vem da
+ * requisição.
+ */
+export function loadPublicKey(configured: string | undefined): KeyObject | undefined {
+  const value = configured?.trim();
+  if (!value) return undefined;
 
-  // Documentado em milissegundos; aceita segundos (10 dígitos) por segurança. O manifesto usa o ts original.
-  const tsMs = ts.length <= 10 ? Number(ts) * 1000 : Number(ts);
-  if (Math.abs((input.nowMs ?? Date.now()) - tsMs) > toleranceSeconds * 1000) return "STALE";
+  const pem = value.startsWith(PEM_HEADER) ? value : decodeBase64Pem(value);
+  if (!pem) return undefined;
 
-  const manifest = `id:${dataId};request-id:${requestIdHeader};ts:${ts};`;
-  const expected = Buffer.from(createHmac("sha256", secret).update(manifest).digest("hex"), "utf8");
-  const provided = Buffer.from(v1.toLowerCase(), "utf8");
-
-  // timingSafeEqual lança com tamanhos diferentes: tratado como "não confere".
-  return expected.length === provided.length && timingSafeEqual(expected, provided) ? "VALID" : "MISMATCH";
-}
-
-function parseSignatureHeader(header: string): { ts?: string; v1?: string } {
-  const parts: Record<string, string> = {};
-  for (const part of header.split(",")) {
-    const index = part.indexOf("=");
-    if (index > 0) parts[part.slice(0, index).trim()] = part.slice(index + 1).trim();
+  try {
+    const key = createPublicKey({ key: pem, format: "pem" });
+    return key.type === "public" && key.asymmetricKeyType === "rsa" ? key : undefined;
+  } catch {
+    return undefined;
   }
-  return { ts: parts.ts, v1: parts.v1 };
+}
+
+export function verifyOpenPixSignature(input: SignatureInput): SignatureResult {
+  const signature = input.signatureHeader;
+  if (!signature || signature.trim() === "") return "MISSING";
+  if (signature.length > MAX_SIGNATURE_LENGTH || !STRICT_BASE64.test(signature)) return "MALFORMED";
+
+  try {
+    return verify("sha256", input.body, input.publicKey, Buffer.from(signature, "base64")) ? "VALID" : "MISMATCH";
+  } catch {
+    return "MISMATCH";
+  }
+}
+
+function decodeBase64Pem(value: string): string | undefined {
+  if (!STRICT_BASE64.test(value)) return undefined;
+  const decoded = Buffer.from(value, "base64").toString("ascii").trim();
+  // Só uma chave PÚBLICA: um PEM de chave privada colado por engano é recusado.
+  return decoded.startsWith(PEM_HEADER) ? decoded : undefined;
 }
