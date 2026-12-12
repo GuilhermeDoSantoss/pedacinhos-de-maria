@@ -56,6 +56,8 @@ class SendOrderReadyWhatsAppMessageUseCaseTest {
 
     private static final String CODE = "PM-READY001";
     private static final String PHONE = "21999998888";
+    /** Todo pedido real tem data de criação; a dos pedidos destes testes é de 90 minutos antes do relógio inicial. */
+    private static final Instant CREATED = Instant.parse("2026-11-06T10:30:00Z");
 
     private final MutableClock clock = new MutableClock(Instant.parse("2026-11-06T12:00:00Z"));
     private final InMemoryStore store = new InMemoryStore();
@@ -65,10 +67,11 @@ class SendOrderReadyWhatsAppMessageUseCaseTest {
             Instant.parse("2026-11-06T11:00:00Z"), WhatsAppConsent.SOURCE_CUSTOMER_APP, WhatsAppConsent.TEXT_VERSION_V1);
     private final Map<String, Supplier<Order>> orders = new HashMap<>();
     private SendOrderReadyWhatsAppMessageUseCase useCase;
+    private OrderRepository repository;
 
     @BeforeEach
     void setUp() {
-        OrderRepository repository = (OrderRepository) Proxy.newProxyInstance(
+        repository = (OrderRepository) Proxy.newProxyInstance(
                 OrderRepository.class.getClassLoader(), new Class<?>[]{OrderRepository.class},
                 (proxy, method, args) -> {
                     if (method.getName().equals("findByOrderCode")) {
@@ -83,13 +86,13 @@ class SendOrderReadyWhatsAppMessageUseCaseTest {
 
     private void givenOrder(OrderStatus status, String phone) {
         Order order = Order.builder().orderCode(CODE).status(status).phoneNumber(phone).customerName("Maria Silva Santos")
-                .orderType(OrderType.TAKEAWAY).whatsappConsent(CONSENT).build();
+                .orderType(OrderType.TAKEAWAY).whatsappConsent(CONSENT).createdAt(CREATED).build();
         orders.put(CODE, () -> order);
     }
 
     private void givenOrderWithoutConsent(OrderStatus status, String phone) {
         Order order = Order.builder().orderCode(CODE).status(status).phoneNumber(phone).customerName("Maria Silva Santos")
-                .orderType(OrderType.TAKEAWAY).build();
+                .orderType(OrderType.TAKEAWAY).createdAt(CREATED).build();
         orders.put(CODE, () -> order);
     }
 
@@ -257,6 +260,229 @@ class SendOrderReadyWhatsAppMessageUseCaseTest {
         useCase.execute(CODE, true, "ana");
 
         assertThat(store.records.get(CODE).getResendConfirmedBy()).isNull();
+    }
+
+    // ---------- retenção do registro (C3): por que ele precisa durar mais que o pedido ----------
+
+    @Test
+    void ifTheRecordWereRemovedWhileTheOrderStillExistsTheMessageWouldGoOutAgainWithoutConfirmation() {
+        useCase.execute(CODE, false, "ana");
+        assertThatThrownBy(() -> useCase.execute(CODE, false, "ana"))
+                .isInstanceOf(ReadyNotificationConfirmationRequiredException.class);
+
+        store.records.remove(CODE); // a limpeza nunca faz isso com um pedido recente: o menor prazo dela é maior que a janela
+
+        useCase.execute(CODE, false, "ana");
+        assertThat(sender.calls()).as("sem o registro não há como saber do envio anterior").isEqualTo(2);
+    }
+
+    @Test
+    void onceTheOrderIsGoneNothingCanBeSentSoTheRecordIsNoLongerNeeded() {
+        useCase.execute(CODE, false, "ana");
+
+        orders.remove(CODE);        // o pedido expirou primeiro...
+        store.records.remove(CODE); // ...e só depois o registro
+
+        assertThatThrownBy(() -> useCase.execute(CODE, false, "ana")).isInstanceOf(OrderNotFoundException.class);
+        assertThatThrownBy(() -> useCase.execute(CODE, true, "ana")).isInstanceOf(OrderNotFoundException.class);
+        assertThat(sender.calls()).isEqualTo(1);
+        assertThat(store.records).as("nenhum registro é recriado para um pedido que não existe mais").isEmpty();
+    }
+
+    @Test
+    void anOptOutKeepsBlockingTheSendEvenAfterTheNotificationRecordIsGone() {
+        useCase.execute(CODE, false, "ana");
+        store.records.remove(CODE);
+        optOuts.optOut(WhatsAppPhoneKey.fromNational(PHONE), clock.instant(), WhatsAppOptOutSource.STAFF, "ana", CODE);
+
+        assertThatThrownBy(() -> useCase.execute(CODE, false, "ana")).isInstanceOf(WhatsAppConsentRevokedException.class);
+        assertThatThrownBy(() -> useCase.execute(CODE, true, "ana")).isInstanceOf(WhatsAppConsentRevokedException.class);
+        assertThat(sender.calls()).isEqualTo(1);
+        assertThat(store.records).isEmpty();
+    }
+
+    // ---------- sem registro, só o pedido recente é um primeiro envio (C3-R3) ----------
+    // A limpeza automática pode ter apagado o registro (hoje ou no passado) e o banco pode atrasar a exclusão do
+    // pedido. A regra não lê nenhuma configuração: usa a menor janela que a limpeza aceita, e por isso continua
+    // valendo depois de aumentar, reduzir, ligar ou desligar a retenção.
+
+    private static final Duration WINDOW = ReadyNotification.FIRST_SEND_WINDOW;
+
+    private void givenReadyOrderCreatedAt(Instant createdAt) {
+        Order order = Order.builder().orderCode(CODE).status(OrderStatus.READY).phoneNumber(PHONE)
+                .customerName("Maria Silva Santos").orderType(OrderType.TAKEAWAY).whatsappConsent(CONSENT)
+                .createdAt(createdAt).build();
+        orders.put(CODE, () -> order);
+    }
+
+    private void assertConfirmationRequiredAndNothingSent(int sendsSoFar) {
+        assertThatThrownBy(() -> useCase.execute(CODE, false, "ana"))
+                .isInstanceOf(ReadyNotificationConfirmationRequiredException.class);
+        assertThat(sender.calls()).isEqualTo(sendsSoFar);
+        assertThat(store.records).as("a recusa não cria registro nem reserva").isEmpty();
+    }
+
+    @Test
+    void aRecentOrderWithoutRecordIsSentNormallyAsAFirstSend() {
+        givenReadyOrderCreatedAt(clock.instant().minus(Duration.ofHours(2)));
+
+        useCase.execute(CODE, false, "ana");
+
+        assertThat(sender.calls()).isEqualTo(1);
+        assertThat(store.records.get(CODE).getState()).isEqualTo(ReadyNotificationState.ACCEPTED);
+        assertThat(store.records.get(CODE).getResendConfirmedBy()).isNull();
+    }
+
+    @Test
+    void anOldOrderWithoutRecordNeedsConfirmation() {
+        givenReadyOrderCreatedAt(clock.instant().minus(Duration.ofDays(45)));
+
+        assertConfirmationRequiredAndNothingSent(0);
+    }
+
+    @Test
+    void theLimitItselfAlreadyNeedsConfirmationAndOneInstantBeforeDoesNot() {
+        givenReadyOrderCreatedAt(clock.instant().minus(WINDOW));
+        assertConfirmationRequiredAndNothingSent(0);
+
+        givenReadyOrderCreatedAt(clock.instant().minus(WINDOW).plusMillis(1));
+        useCase.execute(CODE, false, "ana");
+        assertThat(sender.calls()).isEqualTo(1);
+    }
+
+    @Test
+    void anOrderWithoutCreationDateNeedsConfirmation() {
+        givenReadyOrderCreatedAt(null);
+
+        assertConfirmationRequiredAndNothingSent(0);
+    }
+
+    @Test
+    void anOrderCreatedInTheFutureIsInconsistentAndNeedsConfirmation() {
+        givenReadyOrderCreatedAt(clock.instant().plus(Duration.ofMinutes(10)));
+
+        assertConfirmationRequiredAndNothingSent(0);
+    }
+
+    @Test
+    void anAcceptedSendWhoseRecordExpiredWhileTheOrderIsStillThereIsNotRepeatedWithoutConfirmation() {
+        givenReadyOrderCreatedAt(clock.instant().minus(Duration.ofHours(1)));
+        useCase.execute(CODE, false, "ana");
+        assertThat(store.records.get(CODE).getState()).isEqualTo(ReadyNotificationState.ACCEPTED);
+
+        // o menor prazo com que a limpeza pode apagar um registro; depois dele o pedido atrasado continua no banco
+        clock.advance(Duration.ofDays(ReadyNotification.MIN_ORDER_RETENTION_DAYS + ReadyNotification.MIN_RETENTION_EXTRA_DAYS));
+        store.records.remove(CODE);
+
+        assertConfirmationRequiredAndNothingSent(1);
+    }
+
+    @Test
+    void anUnknownResultWhoseRecordExpiredWhileTheOrderIsStillThereIsNotRepeatedWithoutConfirmation() {
+        givenReadyOrderCreatedAt(clock.instant().minus(Duration.ofHours(1)));
+        sender.failWith(new WhatsAppResultUnknownException("TIMEOUT", true));
+        assertThatThrownBy(() -> useCase.execute(CODE, false, "ana")).isInstanceOf(WhatsAppResultUnknownException.class);
+        assertThat(store.records.get(CODE).getState()).isEqualTo(ReadyNotificationState.UNKNOWN);
+        sender.respondWith("wamid.SECOND");
+
+        clock.advance(Duration.ofDays(31));
+        store.records.remove(CODE);
+
+        assertConfirmationRequiredAndNothingSent(1);
+    }
+
+    /**
+     * Registro expirado com retenção de 30 dias; depois a retenção sobe para 90, cai para 7 ou a limpeza é
+     * desligada. O caso de uso não recebe nenhuma dessas configurações, então nenhuma mudança reabre o envio:
+     * o pedido que sobrou no banco continua exigindo confirmação em qualquer idade além da janela.
+     */
+    @Test
+    void noLaterChangeOfTheRetentionSettingsReopensASilentResendForAnExpiredRecord() {
+        givenReadyOrderCreatedAt(clock.instant().minus(Duration.ofHours(1)));
+        useCase.execute(CODE, false, "ana");
+        clock.advance(Duration.ofDays(31));
+        store.records.remove(CODE);
+
+        assertConfirmationRequiredAndNothingSent(1); // logo depois de expirar
+        clock.advance(Duration.ofDays(20));
+        assertConfirmationRequiredAndNothingSent(1); // 51 dias: dentro de uma retenção aumentada para 90
+        clock.advance(Duration.ofDays(300));
+        assertConfirmationRequiredAndNothingSent(1); // pedido que nunca expira
+
+        assertThat(java.util.Arrays.stream(SendOrderReadyWhatsAppMessageUseCase.class.getDeclaredConstructors())
+                .flatMap(constructor -> java.util.Arrays.stream(constructor.getParameterTypes())))
+                .as("a proteção não depende de configuração de retenção")
+                .doesNotContain(int.class, boolean.class, Duration.class);
+    }
+
+    @Test
+    void anExplicitConfirmationSendsAndRecordsWhoConfirmed() {
+        givenReadyOrderCreatedAt(clock.instant().minus(Duration.ofDays(45)));
+        assertConfirmationRequiredAndNothingSent(0);
+
+        useCase.execute(CODE, true, "joao");
+
+        assertThat(sender.calls()).isEqualTo(1);
+        ReadyNotification stored = store.records.get(CODE);
+        assertThat(stored.getState()).isEqualTo(ReadyNotificationState.ACCEPTED);
+        assertThat(stored.getAttempts()).isEqualTo(1);
+        assertThat(stored.getResendConfirmedBy()).isEqualTo("joao");
+        assertThat(stored.getResendConfirmedAt()).isEqualTo(clock.instant());
+    }
+
+    @Test
+    void afterAConfirmedSendTheNewRecordProtectsAgainAndASecondSendNeedsANewConfirmation() {
+        givenReadyOrderCreatedAt(clock.instant().minus(Duration.ofDays(45)));
+        useCase.execute(CODE, true, "joao");
+
+        assertThatThrownBy(() -> useCase.execute(CODE, false, "ana"))
+                .isInstanceOf(ReadyNotificationConfirmationRequiredException.class);
+        assertThat(sender.calls()).isEqualTo(1);
+    }
+
+    @Test
+    void aConfirmationNeverOverridesAnOptOut() {
+        givenReadyOrderCreatedAt(clock.instant().minus(Duration.ofDays(45)));
+        optOuts.optOut(WhatsAppPhoneKey.fromNational(PHONE), clock.instant(), WhatsAppOptOutSource.STAFF, "ana", CODE);
+
+        assertThatThrownBy(() -> useCase.execute(CODE, true, "joao")).isInstanceOf(WhatsAppConsentRevokedException.class);
+        assertThat(sender.calls()).isZero();
+        assertThat(store.records).isEmpty();
+    }
+
+    @Test
+    void aConfirmationNeverReplacesAMissingConsent() {
+        Order order = Order.builder().orderCode(CODE).status(OrderStatus.READY).phoneNumber(PHONE)
+                .customerName("Maria Silva Santos").orderType(OrderType.TAKEAWAY)
+                .createdAt(clock.instant().minus(Duration.ofDays(45))).build();
+        orders.put(CODE, () -> order);
+
+        assertThatThrownBy(() -> useCase.execute(CODE, true, "joao")).isInstanceOf(WhatsAppConsentRequiredException.class);
+        assertThat(sender.calls()).isZero();
+        assertThat(store.records).isEmpty();
+    }
+
+    @Test
+    void anOldOrderThatIsNotReadyIsStillRefusedForItsStatusEvenWithConfirmation() {
+        Order order = Order.builder().orderCode(CODE).status(OrderStatus.DELIVERED).phoneNumber(PHONE)
+                .customerName("Maria Silva Santos").orderType(OrderType.TAKEAWAY).whatsappConsent(CONSENT)
+                .createdAt(clock.instant().minus(Duration.ofDays(45))).build();
+        orders.put(CODE, () -> order);
+
+        assertThatThrownBy(() -> useCase.execute(CODE, true, "joao")).isInstanceOf(OrderNotReadyForNotificationException.class);
+        assertThat(sender.calls()).isZero();
+    }
+
+    @Test
+    void aRejectedRecordThatStillExistsOnAnOldOrderMayBeRetriedWithoutConfirmationAsBefore() {
+        givenReadyOrderCreatedAt(clock.instant().minus(Duration.ofDays(45)));
+        sender.failWith(new WhatsAppMessageRejectedException("131047"));
+        assertThatThrownBy(() -> useCase.execute(CODE, true, "joao")).isInstanceOf(WhatsAppMessageRejectedException.class);
+        sender.respondWith("wamid.RETRY");
+
+        useCase.execute(CODE, false, "ana");
+
+        assertThat(store.records.get(CODE).getState()).isEqualTo(ReadyNotificationState.ACCEPTED);
     }
 
     // ---------- reenvio: nunca automático ----------
@@ -435,7 +661,7 @@ class SendOrderReadyWhatsAppMessageUseCaseTest {
     void ifTheOrderLeavesReadyAfterTheReservationNothingIsSentAndTheReservationIsReleased() {
         List<OrderStatus> sequence = new ArrayList<>(List.of(OrderStatus.READY, OrderStatus.DELIVERED));
         orders.put(CODE, () -> Order.builder().orderCode(CODE).phoneNumber(PHONE).orderType(OrderType.TAKEAWAY).whatsappConsent(CONSENT)
-                .status(sequence.size() > 1 ? sequence.remove(0) : sequence.get(0)).build());
+                .status(sequence.size() > 1 ? sequence.remove(0) : sequence.get(0)).createdAt(CREATED).build());
 
         assertThatThrownBy(() -> useCase.execute(CODE, false, "ana")).isInstanceOf(OrderNotReadyForNotificationException.class);
 
@@ -449,7 +675,7 @@ class SendOrderReadyWhatsAppMessageUseCaseTest {
 
     private void givenOrderWithConsent(OrderType type, WhatsAppConsent consent) {
         Order order = Order.builder().orderCode(CODE).status(OrderStatus.READY).phoneNumber(PHONE)
-                .customerName("Maria Silva Santos").orderType(type).whatsappConsent(consent).build();
+                .customerName("Maria Silva Santos").orderType(type).whatsappConsent(consent).createdAt(CREATED).build();
         orders.put(CODE, () -> order);
     }
 
@@ -524,7 +750,7 @@ class SendOrderReadyWhatsAppMessageUseCaseTest {
                 throw new IllegalStateException("mongo indisponível");
             }
             return Order.builder().orderCode(CODE).status(OrderStatus.READY).phoneNumber(PHONE).customerName("Maria Silva Santos")
-                    .orderType(OrderType.TAKEAWAY).whatsappConsent(CONSENT).build();
+                    .orderType(OrderType.TAKEAWAY).whatsappConsent(CONSENT).createdAt(CREATED).build();
         });
 
         assertThatThrownBy(() -> useCase.execute(CODE, false, "ana")).isInstanceOf(IllegalStateException.class);

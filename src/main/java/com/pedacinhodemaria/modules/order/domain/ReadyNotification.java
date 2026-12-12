@@ -26,6 +26,22 @@ public class ReadyNotification {
 
     public static final String COLLECTION = "ready_notifications";
 
+    /**
+     * Limites da limpeza automática destes registros (MongoIndexInitializer recusa valores menores): a menor
+     * retenção de pedidos com que ela pode ser ligada e a menor folga somada a essa retenção. Com eles, nenhum
+     * registro expira antes de MIN_ORDER_RETENTION_DAYS + MIN_RETENTION_EXTRA_DAYS dias da sua reserva.
+     */
+    public static final int MIN_ORDER_RETENTION_DAYS = 1;
+    public static final int MIN_RETENTION_EXTRA_DAYS = 1;
+
+    /**
+     * Idade do pedido abaixo da qual nenhum registro pode ter sido apagado pela limpeza, seja qual for a
+     * configuração atual ou passada. Sai do menor prazo aceito, e não do prazo configurado, para continuar valendo
+     * depois de aumentar, reduzir, ligar ou desligar a limpeza. A folga mínima fica de margem para diferença de
+     * relógio entre a aplicação e o banco. Se o mínimo aceito mudar, este limite muda junto.
+     */
+    public static final Duration FIRST_SEND_WINDOW = Duration.ofDays(MIN_ORDER_RETENTION_DAYS);
+
     /** O que fazer diante do registro existente. */
     public enum Eligibility {
         /** Pode enviar: nunca enviado, ou a tentativa anterior foi recusada pelo provedor. */
@@ -127,6 +143,17 @@ public class ReadyNotification {
                 yield resendConfirmed ? Eligibility.ALLOWED : Eligibility.CONFIRMATION_REQUIRED;
             }
         };
+    }
+
+    /**
+     * Sem registro, o pedido só é um primeiro envio inequívoco quando a data de criação existe, não está no futuro
+     * e ele é mais novo que FIRST_SEND_WINDOW. Fora disso a ausência do registro não prova que nada foi enviado
+     * (o registro pode ter expirado), e o envio exige confirmação explícita. Vale com a limpeza ligada ou desligada:
+     * desligar não devolve registros já apagados.
+     */
+    public static boolean isUnambiguousFirstSend(Instant orderCreatedAt, Instant now) {
+        return orderCreatedAt != null && !orderCreatedAt.isAfter(now)
+                && orderCreatedAt.plus(FIRST_SEND_WINDOW).isAfter(now);
     }
 
     /** true quando um novo envio estaria passando por cima de uma possível mensagem anterior. */

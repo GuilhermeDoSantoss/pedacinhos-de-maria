@@ -91,8 +91,8 @@ jobs:
 
       # Os testes MongoDB do WhatsApp (@Tag mongo-integration) rodam dentro da suite-completa, que já libera a tag e
       # fornece o MongoDB descartável. O Maven devolve sucesso mesmo sem executá-los, então este passo reprova se, para
-      # QUALQUER uma das classes, o relatório não existir, o total diferir do esperado (19 e 10), houver falhas, erros ou
-      # ignorados, ou o log citar servidor fora de 127.0.0.1. As duas são sempre verificadas, para o resumo mostrar ambas.
+      # QUALQUER uma das classes, o relatório não existir, o total diferir do esperado (19, 10 e 13), houver falhas, erros ou
+      # ignorados, ou o log citar servidor fora de 127.0.0.1. Todas são sempre verificadas, para o resumo mostrar todas.
       # Ao acrescentar ou remover um teste nessas classes, atualize o número aqui.
       - name: Verificar que os testes MongoDB do WhatsApp executaram de fato
         if: matrix.suite == 'suite-completa'
@@ -101,6 +101,7 @@ jobs:
           status=0
           python3 scripts/ci-verify-reports.py --class ReadyNotificationMongoIntegrationTest --expect-tests 19 | tee -a "$GITHUB_STEP_SUMMARY" || status=1
           python3 scripts/ci-verify-reports.py --class WhatsAppWebhookMongoIntegrationTest --expect-tests 10 | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          python3 scripts/ci-verify-reports.py --class ReadyNotificationRetentionMongoIntegrationTest --expect-tests 13 | tee -a "$GITHUB_STEP_SUMMARY" || status=1
           exit "$status"
 
       # Smoke HTTP REAL: empacota o backend, sobe o jar contra o MongoDB descartável deste job e consulta endpoints

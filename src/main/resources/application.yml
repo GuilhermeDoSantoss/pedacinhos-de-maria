@@ -48,6 +48,15 @@ app:
     api-url: ${WHATSAPP_API_URL:https://graph.facebook.com/v23.0}
     phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
     access-token: ${WHATSAPP_ACCESS_TOKEN:}
+    # Limpeza automática dos registros de aviso de "pedido pronto"
+    # (ready_notifications). DESLIGADA por padrão: nada é apagado. Ligada,
+    # o registro expira (retenção do pedido + extra-days) dias depois da
+    # última tentativa de envio — nunca antes do pedido, porque enquanto o
+    # pedido existe é o registro que impede um segundo aviso sem
+    # confirmação. extra-days menor que 1 impede a inicialização.
+    notification-retention:
+      enabled: ${WHATSAPP_NOTIFICATION_RETENTION_ENABLED:false}
+      extra-days: ${WHATSAPP_NOTIFICATION_RETENTION_EXTRA_DAYS:1}
 
   # NOVO. Primeira conta OWNER — criada de forma idempotente no startup
   # (ver OwnerSeeder) se ainda não existir nenhum usuário com role OWNER.

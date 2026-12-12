@@ -338,7 +338,7 @@ class WhatsAppOptOutFlowMvcTest {
                     .customerName("Maria Silva").orderType(OrderType.TAKEAWAY).whatsappConsent(consent)
                     .totalPrice(new BigDecimal("42.90")).paymentMethod(PaymentMethod.PIX).paymentMode(PaymentMode.ONLINE)
                     .updatedAt(Instant.parse("2026-11-09T11:30:00Z")).confirmedAt(Instant.parse("2026-11-09T10:05:00Z"))
-                    .build();
+                    .createdAt(Instant.parse("2026-11-09T10:00:00Z")).build();
             orders.put(code, order);
             return order;
         }

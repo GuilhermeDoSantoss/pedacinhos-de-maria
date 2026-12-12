@@ -93,7 +93,7 @@ class SendOrderReadyWhatsAppMessageUseCaseLogSafetyTest {
 
     private void givenOrder(OrderStatus status, WhatsAppConsent consent) {
         Order order = Order.builder().orderCode(CODE).status(status).phoneNumber(PHONE).customerName("Maria Silva Santos")
-                .orderType(OrderType.TAKEAWAY).whatsappConsent(consent).build();
+                .orderType(OrderType.TAKEAWAY).whatsappConsent(consent).createdAt(now.minus(Duration.ofHours(1))).build();
         orders.put(CODE, () -> order);
     }
 
@@ -121,6 +121,26 @@ class SendOrderReadyWhatsAppMessageUseCaseLogSafetyTest {
         assertThat(accepted).contains("order=" + MASKED).contains("mref=" + fields.messageRef(WAMID)).contains("claimId=");
         assertThat(store.records.get(CODE).getProviderMessageId()).as("o banco continua com o id completo").isEqualTo(WAMID);
         assertThat(sender.lastOrderCode).as("o provedor continua recebendo o código completo").isEqualTo(CODE);
+        assertLogsAreSafe();
+    }
+
+    @Test
+    void theRefusalAndTheConfirmationOfAPossiblyExpiredRecordLogOnlyMaskedAndSanitizedFields() {
+        Order old = Order.builder().orderCode(CODE).status(OrderStatus.READY).phoneNumber(PHONE)
+                .customerName("Maria Silva Santos").orderType(OrderType.TAKEAWAY).whatsappConsent(CONSENT)
+                .createdAt(now.minus(Duration.ofDays(45))).build();
+        orders.put(CODE, () -> old);
+        sender.id = WAMID;
+
+        assertThatThrownBy(() -> useCase(SECRET).execute(CODE, false, "ana"))
+                .isInstanceOf(ReadyNotificationConfirmationRequiredException.class);
+        assertThat(line("WHATSAPP_READY_REFUSED")).contains("order=" + MASKED)
+                .contains("reason=CONFIRMATION_REQUIRED").contains("previousState=RECORD_MAY_HAVE_EXPIRED");
+
+        useCase(SECRET).execute(CODE, true, "joao\r\nFAKE_LOG_LINE");
+
+        assertThat(line("WHATSAPP_READY_RESEND_CONFIRMED")).contains("order=" + MASKED)
+                .contains("previousState=RECORD_MAY_HAVE_EXPIRED").doesNotContain("\n").doesNotContain("\r");
         assertLogsAreSafe();
     }
 

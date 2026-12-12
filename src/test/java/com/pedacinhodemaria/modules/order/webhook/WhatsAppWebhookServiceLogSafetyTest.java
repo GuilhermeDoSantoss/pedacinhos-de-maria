@@ -202,7 +202,7 @@ class WhatsAppWebhookServiceLogSafetyTest {
         WhatsAppConsent consent = new WhatsAppConsent(Instant.parse("2026-11-09T11:00:00Z"),
                 WhatsAppConsent.SOURCE_CUSTOMER_APP, WhatsAppConsent.TEXT_VERSION_V1);
         Order order = Order.builder().orderCode(CODE).status(OrderStatus.READY).phoneNumber(PHONE).customerName("Maria Silva")
-                .orderType(OrderType.TAKEAWAY).whatsappConsent(consent).build();
+                .orderType(OrderType.TAKEAWAY).whatsappConsent(consent).createdAt(NOW.minus(java.time.Duration.ofHours(1))).build();
         OrderRepository repository = (OrderRepository) Proxy.newProxyInstance(OrderRepository.class.getClassLoader(),
                 new Class<?>[]{OrderRepository.class}, (proxy, method, args) -> {
                     if (method.getName().equals("findByOrderCode")) {

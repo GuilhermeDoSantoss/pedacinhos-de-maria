@@ -165,13 +165,28 @@ public class SendOrderReadyWhatsAppMessageUseCase {
             case ALLOWED -> { /* segue */ }
         }
 
-        boolean overridesPossiblePreviousSend = confirmResend && ReadyNotification.mayHavePreviousSend(existing);
+        // A ausência do registro não prova que nada foi enviado: ele pode ter expirado pela limpeza automática
+        // (hoje ou no passado) enquanto o pedido continuou no banco. Só o pedido comprovadamente recente segue
+        // como primeiro envio; os demais exigem a mesma confirmação explícita de um reenvio.
+        boolean recordMayHaveExpired = existing == null
+                && !ReadyNotification.isUnambiguousFirstSend(order.getCreatedAt(), now);
+        if (recordMayHaveExpired && !confirmResend) {
+            log.warn("WHATSAPP_READY_REFUSED order={} reason=CONFIRMATION_REQUIRED previousState=RECORD_MAY_HAVE_EXPIRED",
+                    order(orderCode));
+            throw new ReadyNotificationConfirmationRequiredException(orderCode);
+        }
+
+        boolean overridesPossiblePreviousSend = confirmResend
+                && (ReadyNotification.mayHavePreviousSend(existing) || recordMayHaveExpired);
         String claimId = UUID.randomUUID().toString();
         if (!notificationStore.claim(orderCode, claimId, now, SENDING_LEASE, overridesPossiblePreviousSend, requestedBy)) {
             log.info("WHATSAPP_READY_REFUSED order={} reason=CLAIM_LOST", order(orderCode));
             throw new ReadyNotificationConflictException(orderCode);
         }
-        if (overridesPossiblePreviousSend) {
+        if (recordMayHaveExpired) {
+            log.warn("WHATSAPP_READY_RESEND_CONFIRMED order={} requestedBy={} previousState=RECORD_MAY_HAVE_EXPIRED",
+                    order(orderCode), safe(requestedBy));
+        } else if (overridesPossiblePreviousSend) {
             log.warn("WHATSAPP_READY_RESEND_CONFIRMED order={} requestedBy={} previousState={} previousFailureCode={} previousMref={}",
                     order(orderCode), safe(requestedBy), existing.getState(), code(existing.getFailureCode()),
                     logFields.messageRef(existing.getProviderMessageId()));
