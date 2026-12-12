@@ -23,6 +23,16 @@ services:
         value: prod
       - key: MONGODB_URI
         sync: false
+      # Obrigatórias: sem elas a aplicação não sobe (application.yml não tem valor padrão para nenhuma das duas).
+      # JWT_SECRET assina os tokens do painel. PAYMENT_EVENTS_HMAC_SECRET autentica os eventos de pagamento que
+      # a Consumer Lambda entrega em /internal/payments/**: precisa ser o MESMO valor configurado na Lambda
+      # (parâmetro ConsumerSpringHmacSecret de infra/template.yaml), por isso não é gerado pelo Render.
+      # ATENÇÃO: "sync: false" só pede o valor na CRIAÇÃO do Blueprint. Num serviço que já existe o Render ignora
+      # estas entradas: as variáveis precisam ser criadas à mão no painel antes do deploy.
+      - key: JWT_SECRET
+        sync: false
+      - key: PAYMENT_EVENTS_HMAC_SECRET
+        sync: false
       - key: CORS_ALLOWED_ORIGINS
         sync: false
       - key: ORDER_RETENTION_DAYS
@@ -36,3 +46,7 @@ services:
         sync: false
       - key: WHATSAPP_ACCESS_TOKEN
         sync: false
+      # PAGAMENTO ONLINE (PIX): de propósito NÃO há nenhuma variável aqui. Sem PAYMENT_PROVIDER o serviço sobe com
+      # o pagamento online indisponível e os pedidos de balcão funcionando. Ligar o PIX é uma decisão manual, feita
+      # no painel e só depois da homologação: PAYMENT_PROVIDER=openpix, APP_OPENPIX_BASE_URL, APP_OPENPIX_APP_ID
+      # (segredo) e, por último, APP_PAYMENT_ONLINE_CREATION_ENABLED=true. Nenhuma delas deve ser versionada.
