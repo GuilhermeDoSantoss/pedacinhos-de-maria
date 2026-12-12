@@ -14,10 +14,13 @@ import java.util.Set;
  *
  * <ul>
  *   <li>Sem app.payment.provider (ou "none"): nenhum provedor; o pagamento online fica indisponível.</li>
- *   <li>mercadopago: provedor real (Checkout Pro). Combiná-lo com app.payment.simulation.allowed=true é
- *       ambíguo e rejeitado.</li>
+ *   <li>openpix: o único provedor real (PIX Copia e Cola no próprio site). Combiná-lo com
+ *       app.payment.simulation.allowed=true é ambíguo e rejeitado.</li>
  *   <li>fake: simulação. Exige autorização explícita (app.payment.simulation.allowed=true) E perfil dev ou test
  *       ativo. Nunca é aceita com o perfil prod nem na variável RENDER, mesmo com a autorização.</li>
+ *   <li>mercadopago: provedor LEGADO (Checkout Pro), mantido apenas para consultar, cancelar e reconciliar
+ *       cobranças antigas. Nunca cria cobrança nova: combiná-lo com app.payment.online.creation-enabled=true
+ *       impede a inicialização.</li>
  *   <li>Qualquer outro valor é rejeitado.</li>
  * </ul>
  *
@@ -32,7 +35,7 @@ import java.util.Set;
 @Slf4j
 public class PaymentProviderSelection {
 
-    public enum Provider { NONE, SIMULATED, MERCADO_PAGO }
+    public enum Provider { NONE, SIMULATED, MERCADO_PAGO, OPENPIX }
 
     private static final Set<String> SIMULATION_PROFILES = Set.of("dev", "test");
 
@@ -47,12 +50,15 @@ public class PaymentProviderSelection {
         this.provider = switch (value) {
             case "", "none" -> Provider.NONE;
             case "mercadopago" -> realProvider(Provider.MERCADO_PAGO, simulationAllowed);
+            case "openpix" -> realProvider(Provider.OPENPIX, simulationAllowed);
             case "fake" -> simulatedProvider(environment, simulationAllowed);
             default -> throw new IllegalStateException(
-                    "app.payment.provider inválido: use mercadopago, fake ou deixe vazio.");
+                    "app.payment.provider inválido: use openpix, fake ou deixe vazio.");
         };
-        if (creationEnabled && provider != Provider.MERCADO_PAGO) {
-            throw new IllegalStateException("app.payment.online.creation-enabled=true exige app.payment.provider=mercadopago.");
+        if (creationEnabled && provider != Provider.OPENPIX) {
+            throw new IllegalStateException(
+                    "app.payment.online.creation-enabled=true exige o provedor openpix; "
+                            + "mercadopago só consulta e cancela cobranças antigas.");
         }
         this.creationEnabled = creationEnabled;
         log.warn("PAYMENT_PROVIDER_SELECTION provider={} creationAuthorized={}", provider, creationAuthorized());
@@ -93,8 +99,8 @@ public class PaymentProviderSelection {
     public boolean creationAuthorized() {
         return switch (provider) {
             case SIMULATED -> true;
-            case MERCADO_PAGO -> creationEnabled;
-            case NONE -> false;
+            case OPENPIX -> creationEnabled;
+            case NONE, MERCADO_PAGO -> false;
         };
     }
 }

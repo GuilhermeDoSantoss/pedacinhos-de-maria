@@ -8,9 +8,9 @@ import org.springframework.http.HttpStatus;
  * Para um corpo malformado, reenviar o mesmo corpo tende a repetir o resultado.
  *
  * NÃO é evidência financeira definitiva. Esta exceção diz como o provider
- * respondeu, não que nenhuma cobrança deixou de ser criada: a documentação
- * do Mercado Pago registra erro transitório de idempotência até com HTTP
- * 400, e um 404 de consulta não prova que a order nunca existiu. Quem decide
+ * respondeu, não que nenhuma cobrança deixou de ser criada: há provedor
+ * que devolve erro transitório de idempotência até com HTTP 400, e um
+ * 400/404 de consulta não prova que a cobrança nunca existiu. Quem decide
  * se uma tentativa pode ser encerrada e substituída por outra (novo
  * paymentId) é a camada de aplicação, com evidência própria; receber
  * Validation, isoladamente, não autoriza essa decisão.

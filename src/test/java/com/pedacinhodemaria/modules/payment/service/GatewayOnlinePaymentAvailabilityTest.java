@@ -3,7 +3,7 @@ package com.pedacinhodemaria.modules.payment.service;
 import com.pedacinhodemaria.config.PaymentProviderSelection;
 import com.pedacinhodemaria.modules.payment.gateway.ChargeCreationReadiness;
 import com.pedacinhodemaria.modules.payment.gateway.FakePaymentGateway;
-import com.pedacinhodemaria.modules.payment.gateway.MercadoPagoPaymentGateway;
+import com.pedacinhodemaria.modules.payment.gateway.OpenPixPaymentGateway;
 import com.pedacinhodemaria.modules.payment.gateway.PaymentGateway;
 import com.pedacinhodemaria.modules.payment.gateway.PaymentGatewayRequest;
 import com.pedacinhodemaria.modules.payment.gateway.PaymentGatewayResponse;
@@ -31,9 +31,9 @@ class GatewayOnlinePaymentAvailabilityTest {
     private static final PaymentProviderSelection SIMULATED =
             new PaymentProviderSelection(profile("dev"), "fake", true, false);
     private static final PaymentProviderSelection REAL_CREATION_CLOSED =
-            new PaymentProviderSelection(profile("prod"), "mercadopago", false, false);
+            new PaymentProviderSelection(profile("prod"), "openpix", false, false);
     private static final PaymentProviderSelection REAL_CREATION_OPEN =
-            new PaymentProviderSelection(profile("prod"), "mercadopago", false, true);
+            new PaymentProviderSelection(profile("prod"), "openpix", false, true);
 
     private static GatewayOnlinePaymentAvailability availabilityOf(PaymentGateway gateway, PaymentProviderSelection selection) {
         return new GatewayOnlinePaymentAvailability(gateway, selection);
@@ -56,16 +56,15 @@ class GatewayOnlinePaymentAvailabilityTest {
     }
 
     @Test
-    void theCheckoutGatewayIsAvailableOnlyWhenCreationIsAuthorizedAndTheCheckoutIsConfigured() {
-        MercadoPagoPaymentGateway configured = new MercadoPagoPaymentGateway(RestClient.builder(),
-                "https://api.mercadopago.com", "token", "https://pedacinho.example.com/",
-                com.pedacinhodemaria.modules.payment.gateway.CheckoutProFixtures.NOT_ALLOWED_TYPES);
-        MercadoPagoPaymentGateway withoutReturnUrl =
-                new MercadoPagoPaymentGateway(RestClient.builder(), "https://api.mercadopago.com", "token");
+    void theOpenPixGatewayIsAvailableOnlyWhenCreationIsAuthorizedAndTheGatewayIsConfigured() {
+        OpenPixPaymentGateway configured =
+                new OpenPixPaymentGateway(RestClient.builder(), "https://api.woovi-sandbox.com", "app-id-ficticio");
+        OpenPixPaymentGateway withoutCredential =
+                new OpenPixPaymentGateway(RestClient.builder(), "https://api.woovi-sandbox.com", " ");
 
         assertThat(availabilityOf(configured, REAL_CREATION_OPEN).isAvailable()).isTrue();
         assertThat(availabilityOf(configured, REAL_CREATION_CLOSED).isAvailable()).isFalse();
-        assertThat(availabilityOf(withoutReturnUrl, REAL_CREATION_OPEN).isAvailable()).isFalse();
+        assertThat(availabilityOf(withoutCredential, REAL_CREATION_OPEN).isAvailable()).isFalse();
     }
 
     @Test

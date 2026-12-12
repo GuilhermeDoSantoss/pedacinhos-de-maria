@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
  * Regras de limite de taxa e a justificativa de cada uma (evidência no código):
  *
  *  - POST /api/v1/orders/{orderCode}/payment, chave = orderCode, 6/min: CreatePaymentUseCase chama
- *    reconcile (consulta ao Mercado Pago) sempre que já existe tentativa ativa. Sem limite, repetir
+ *    reconcile (consulta ao provedor) sempre que já existe tentativa ativa. Sem limite, repetir
  *    a chamada amplifica consultas ao provedor. Uso legítimo: uma ou poucas chamadas por pedido.
  *  - GET  /api/v1/orders/{orderCode}/payment, chave = orderCode, 60/min: GetPaymentUseCase também
  *    reconcilia a cada consulta enquanto o pagamento está ativo. Folga ampla para o polling do app.

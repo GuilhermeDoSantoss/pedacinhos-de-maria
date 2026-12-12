@@ -39,7 +39,7 @@ public interface PaymentGateway {
 
     /**
      * Nome do provider que esta implementação representa (ex.: "SANDBOX",
-     * "MERCADOPAGO") — usado por PaymentChargeCreator para preencher
+     * "OPENPIX") — usado por PaymentChargeCreator para preencher
      * Payment.provider.
      *
      * Existe para que o valor persistido nunca possa divergir de qual

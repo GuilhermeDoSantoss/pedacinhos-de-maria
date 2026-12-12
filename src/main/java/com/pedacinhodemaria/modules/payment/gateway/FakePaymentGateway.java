@@ -21,7 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * ATIVO SOMENTE quando app.payment.provider=fake. PaymentProviderSelection só aceita essa combinação com
  * app.payment.simulation.allowed=true e um perfil de desenvolvimento ou teste; qualquer outra combinação
  * derruba a inicialização. Sem app.payment.provider, o gateway ativo é UnavailablePaymentGateway. Nunca
- * coexiste com MercadoPagoPaymentGateway (ver PaymentGatewaySelectionTest). Com qualquer outro valor, nenhum
+ * coexiste com outro gateway (ver PaymentGatewaySelectionTest). Com qualquer outro valor, nenhum
  * PaymentGateway é criado e o contexto Spring falha ao subir.
  *
  * Cobranças ficam pendentes para sempre, a não ser que

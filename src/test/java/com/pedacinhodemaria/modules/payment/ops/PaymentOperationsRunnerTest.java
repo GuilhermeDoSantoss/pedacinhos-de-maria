@@ -33,7 +33,7 @@ class PaymentOperationsRunnerTest {
         reservations = mock(PaymentReservationRepository.class);
         resolver = mock(ResolveAmbiguousReservationUseCase.class);
         runner = new PaymentOperationsRunner(reservations, resolver, mock(ConfigurableApplicationContext.class));
-        payment = Payment.reserve("p1", "PM-ONL01", new BigDecimal("30.90"), "MERCADOPAGO", Instant.parse("2026-10-31T12:00:00Z"));
+        payment = Payment.reserve("p1", "PM-ONL01", new BigDecimal("30.90"), "OPENPIX", Instant.parse("2026-10-31T12:00:00Z"));
     }
 
     @Test

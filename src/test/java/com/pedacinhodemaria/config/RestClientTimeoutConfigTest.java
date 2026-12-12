@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Servidor local (JDK) que aceita a conexão e nunca responde: prova que o
- * read timeout encerra a chamada, sem internet e sem Mercado Pago.
+ * read timeout encerra a chamada, sem internet e sem provedor real.
  */
 class RestClientTimeoutConfigTest {
 

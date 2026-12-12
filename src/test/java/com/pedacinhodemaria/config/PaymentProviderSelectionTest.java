@@ -30,16 +30,23 @@ class PaymentProviderSelectionTest {
     }
 
     @Test
-    void theRealProvidersAreAcceptedWithoutSimulationAuthorization() {
-        assertThat(select(environment("prod"), "mercadopago", false, false).provider())
-                .isEqualTo(PaymentProviderSelection.Provider.MERCADO_PAGO);
+    void theLegacyCheckoutProProviderOnlyQueriesAndNeverCreatesCharges() {
+        PaymentProviderSelection legacy = select(environment("prod"), "mercadopago", false, false);
+        assertThat(legacy.provider()).isEqualTo(PaymentProviderSelection.Provider.MERCADO_PAGO);
+        assertThat(legacy.creationAuthorized()).isFalse();
+
+        assertThatThrownBy(() -> select(environment("prod"), "mercadopago", false, true))
+                .as("criação autorizada com o provedor legado").isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("openpix");
+        assertThatThrownBy(() -> select(environment("dev"), "mercadopago", true, false))
+                .as("legado com simulação").isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> select(environment("prod"), "mercadopago-qr", false, false))
                 .as("o QR dinâmico não existe mais").isInstanceOf(IllegalStateException.class);
     }
 
     @Test
     void aRealProviderCombinedWithSimulationAuthorizationIsAmbiguousAndRejected() {
-        assertThatThrownBy(() -> select(environment("dev"), "mercadopago", true, false))
+        assertThatThrownBy(() -> select(environment("dev"), "openpix", true, false))
                 .isInstanceOf(IllegalStateException.class);
     }
 
@@ -92,12 +99,12 @@ class PaymentProviderSelectionTest {
     @Test
     void creationOfNewChargesIsNeverAuthorizedByDefault() {
         assertThat(select(environment(), "", false, false).creationAuthorized()).isFalse();
-        assertThat(select(environment("prod"), "mercadopago", false, false).creationAuthorized()).isFalse();
+        assertThat(select(environment("prod"), "openpix", false, false).creationAuthorized()).isFalse();
     }
 
     @Test
     void aRealProviderCreatesChargesOnlyWithTheExplicitAuthorization() {
-        assertThat(select(environment("prod"), "mercadopago", false, true).creationAuthorized()).isTrue();
+        assertThat(select(environment("prod"), "openpix", false, true).creationAuthorized()).isTrue();
     }
 
     @Test
@@ -113,8 +120,24 @@ class PaymentProviderSelectionTest {
 
     @Test
     void choosingARealProviderKeepsItSelectedEvenWithCreationClosed() {
-        PaymentProviderSelection selection = select(environment("prod"), "mercadopago", false, false);
-        assertThat(selection.provider()).isEqualTo(PaymentProviderSelection.Provider.MERCADO_PAGO);
+        PaymentProviderSelection selection = select(environment("prod"), "openpix", false, false);
+        assertThat(selection.provider()).isEqualTo(PaymentProviderSelection.Provider.OPENPIX);
         assertThat(selection.creationAuthorized()).isFalse();
+    }
+
+    @Test
+    void openPixIsARealProviderWithCreationClosedByDefault() {
+        for (String value : new String[]{"openpix", "OpenPix", " OPENPIX "}) {
+            PaymentProviderSelection selection = select(environment("prod"), value, false, false);
+            assertThat(selection.provider()).as(value).isEqualTo(PaymentProviderSelection.Provider.OPENPIX);
+            assertThat(selection.creationAuthorized()).isFalse();
+        }
+        assertThat(select(environment("prod"), "openpix", false, true).creationAuthorized()).isTrue();
+    }
+
+    @Test
+    void openPixCombinedWithSimulationAuthorizationIsAmbiguousAndRejected() {
+        assertThatThrownBy(() -> select(environment("dev"), "openpix", true, false))
+                .isInstanceOf(IllegalStateException.class);
     }
 }
