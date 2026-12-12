@@ -3,6 +3,7 @@
   "type": "module",
   "scripts": {
     "test:kitchen": "node --test tests/kitchen-dashboard/*.test.mjs",
-    "test:landing": "node --test tests/landing-page/*.test.mjs"
+    "test:landing": "node --test tests/landing-page/*.test.mjs",
+    "test:admin": "node --test tests/admin/*.test.mjs"
   }
 }

@@ -1,9 +1,15 @@
 import { qs, show, hide } from './utils/domHelpers.js';
 import { hasValidSession, clearSession } from './session.js';
 import { initAdminGate } from './adminGate.js';
-import { initUsersView } from './usersView.js';
+import { initUsersView, loadUsers } from './usersView.js';
 
 function bootstrap() {
+    // Ouvintes registrados uma única vez por carga de página. Voltar ao login (sessão expirada, 403) e entrar
+    // de novo só alterna as telas: antes, cada volta registrava outro ouvinte e um clique disparava vários logins.
+    initAdminGate(enterPanel);
+    initUsersView(handleAuthError);
+    qs('#logout-button').addEventListener('click', handleLogout, { once: true });
+
     if (hasValidSession()) {
         enterPanel();
     } else {
@@ -20,8 +26,6 @@ function showLoginGate(message) {
         errorEl.textContent = message;
         show(errorEl);
     }
-
-    initAdminGate(enterPanel);
 }
 
 /**
@@ -33,10 +37,10 @@ function showLoginGate(message) {
  */
 function enterPanel() {
     hide(qs('#login-gate'));
+    hide(qs('#login-error'));
     show(qs('#panel'));
-    qs('#logout-button').addEventListener('click', handleLogout, { once: true });
 
-    initUsersView(handleAuthError);
+    loadUsers();
 }
 
 function handleAuthError(status) {
