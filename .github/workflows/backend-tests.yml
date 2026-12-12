@@ -14,6 +14,13 @@ name: Backend Tests (MongoDB descartável)
 # O Maven devolve sucesso mesmo quando um teste não roda ou se declara ignorado, então cada job termina com
 # scripts/ci-verify-reports.py: falha se o relatório do teste esperado não existir, tiver 0 testes, falhas,
 # erros, testes ignorados, ou se o log do driver citar qualquer servidor diferente de 127.0.0.1.
+#
+# A suite-completa termina com um smoke HTTP real: o jar do backend sobe contra o MESMO MongoDB descartável do job,
+# sem provedor de pagamento, e endpoints públicos são consultados em 127.0.0.1.
+#
+# Terceiro job, "frontends-e-lambdas": as suítes JavaScript e TypeScript que já existem no repositório (Customer App,
+# Kitchen Dashboard, webhook-lambda e consumer-lambda). Só testa: não usa MongoDB, segredos, AWS nem rede além do
+# registro do npm, e não publica nada.
 on:
   workflow_dispatch:
   pull_request:
@@ -96,6 +103,71 @@ jobs:
           python3 scripts/ci-verify-reports.py --class WhatsAppWebhookMongoIntegrationTest --expect-tests 10 | tee -a "$GITHUB_STEP_SUMMARY" || status=1
           exit "$status"
 
+      # Smoke HTTP REAL: empacota o backend, sobe o jar contra o MongoDB descartável deste job e consulta endpoints
+      # públicos. As variáveis existem só no processo do backend: banco em 127.0.0.1 (pt_test_*), dois segredos
+      # aleatórios gerados aqui e nunca impressos, perfil dev e NENHUM provedor de pagamento. Nada externo é chamado.
+      # Só conta como pronto quando a API responde 200 (antes do aquecimento ela responde 503 de propósito).
+      - name: Smoke HTTP com MongoDB descartável
+        if: matrix.suite == 'suite-completa'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mvn -B -ntp -q -DskipTests package
+          jar="$(ls target/pedacinho-backend-*.jar | head -n 1)"
+          log=target/http-smoke.log
+          base=http://127.0.0.1:18080
+
+          env -u PAYMENT_PROVIDER -u APP_PAYMENT_PROVIDER -u APP_PAYMENT_ONLINE_CREATION_ENABLED \
+              -u APP_PAYMENT_SIMULATION_ALLOWED -u APP_OPENPIX_APP_ID -u APP_OPENPIX_BASE_URL \
+              SPRING_PROFILES_ACTIVE=dev PORT=18080 \
+              MONGODB_URI=mongodb://127.0.0.1:27017/pt_test_http_smoke \
+              JWT_SECRET="$(openssl rand -hex 48)" \
+              PAYMENT_EVENTS_HMAC_SECRET="$(openssl rand -hex 48)" \
+              java -jar "$jar" > "$log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+
+          fail() {
+            echo "::error::$1"
+            echo "--- últimas linhas do log do backend ---"
+            tail -n 80 "$log" || true
+            exit 1
+          }
+
+          ready=0
+          for attempt in $(seq 1 60); do
+            kill -0 "$pid" 2>/dev/null || fail "o backend encerrou antes de ficar pronto"
+            code="$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$base/api/v1/payments/availability" || true)"
+            if [ "$code" = 200 ]; then ready=1; break; fi
+            sleep 2
+          done
+          [ "$ready" = 1 ] || fail "o backend não ficou pronto em 120 s"
+
+          health="$(curl -fsS -m 10 "$base/actuator/health")" || fail "GET /actuator/health falhou"
+          echo "$health" | grep -Eq '"status" *: *"UP"' || fail "health não está UP: $health"
+
+          availability="$(curl -fsS -m 10 "$base/api/v1/payments/availability")" || fail "consulta de disponibilidade falhou"
+          echo "$availability" | grep -Eq '"onlineAvailable" *: *false' \
+            || fail "o pagamento online deveria estar indisponível por padrão: $availability"
+
+          menu="$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$base/api/v1/menu")"
+          [ "$menu" = 200 ] || fail "GET /api/v1/menu respondeu $menu"
+
+          kitchen="$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$base/api/v1/kitchen/orders")"
+          [ "$kitchen" = 401 ] || fail "rota da cozinha sem token deveria responder 401, respondeu $kitchen"
+
+          grep -q 'PAYMENT_PROVIDER_SELECTION provider=NONE creationAuthorized=false' "$log" \
+            || fail "o log não registra a seleção sem provedor"
+          grep -q 'STARTUP_MONGO_INDEXES' "$log" || fail "o log não registra a criação dos índices no MongoDB"
+          if grep -q 'APPLICATION FAILED TO START' "$log"; then fail "erro de inicialização no log"; fi
+          kill -0 "$pid" 2>/dev/null || fail "o backend não permaneceu em execução durante o smoke"
+
+          kill "$pid"
+          wait "$pid" 2>/dev/null || true
+          trap - EXIT
+          echo "OK  smoke HTTP: health UP | pagamento online indisponível | cardápio 200 | cozinha sem token 401" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Guardar relatórios do Surefire
         if: always()
         uses: actions/upload-artifact@v4
@@ -104,3 +176,47 @@ jobs:
           path: target/surefire-reports
           retention-days: 7
           if-no-files-found: warn
+
+  js:
+    name: frontends-e-lambdas
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Node 22: o mesmo runtime das Lambdas (infra/template.yaml, nodejs22.x).
+      - name: Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Customer App (testes)
+        working-directory: pedacinho-frontend/customer-app
+        run: |
+          npm ci
+          npm test
+
+      # O Kitchen Dashboard não tem dependências: os testes usam só o Node.
+      - name: Kitchen Dashboard (testes)
+        working-directory: pedacinho-frontend
+        run: npm run test:kitchen
+
+      - name: Webhook Lambda (testes, lint e build)
+        working-directory: webhook-lambda
+        run: |
+          npm ci
+          npm test
+          npm run lint
+          npm run build
+
+      - name: Consumer Lambda (testes, lint e build)
+        working-directory: consumer-lambda
+        run: |
+          npm ci
+          npm test
+          npm run lint
+          npm run build
