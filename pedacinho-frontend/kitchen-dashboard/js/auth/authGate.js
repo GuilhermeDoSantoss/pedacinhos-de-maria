@@ -7,17 +7,40 @@ import { saveSession } from './session.js';
  * submissão dos formulários, mensagens de erro e de "aguardando aprovação".
  * Não sabe nada sobre o board/WebSocket — só chama `onAuthenticated` quando
  * o login é bem-sucedido; dashboard.js decide o que fazer depois disso.
+ *
+ * No index.html os campos e os botões de envio chegam DESABILITADOS. Aqui a ordem é: localizar tudo o que a
+ * tela usa (se faltar algo, falha antes de mexer em qualquer coisa), registrar os ouvintes e só então habilitar
+ * os controles. Nunca existe um instante em que dê para enviar um formulário sem passar por handleLogin ou
+ * handleRegister — sem ouvinte, o navegador faria o envio nativo, com e-mail e senha.
  */
-export function initAuthGate(onAuthenticated) {
-    const loginForm = qs('#login-form');
-    const registerForm = qs('#register-form');
+const FORM_CONTROLS = ['#login-email', '#login-password', '#login-submit',
+    '#register-name', '#register-email', '#register-password', '#register-submit'];
 
-    qs('#show-register-button').addEventListener('click', () => switchTo('register'));
-    qs('#show-login-button').addEventListener('click', () => switchTo('login'));
-    qs('#back-to-login-button').addEventListener('click', () => switchTo('login'));
+let loginPending = false;
+let registerPending = false;
+
+function required(selector) {
+    const element = qs(selector);
+    if (!element) throw new Error(`Tela de acesso incompleta: ${selector} não encontrado.`);
+    return element;
+}
+
+export function initAuthGate(onAuthenticated) {
+    const loginForm = required('#login-form');
+    const registerForm = required('#register-form');
+    const showRegister = required('#show-register-button');
+    const showLogin = required('#show-login-button');
+    const backToLogin = required('#back-to-login-button');
+    const controls = FORM_CONTROLS.map(required);
+
+    showRegister.addEventListener('click', () => switchTo('register'));
+    showLogin.addEventListener('click', () => switchTo('login'));
+    backToLogin.addEventListener('click', () => switchTo('login'));
 
     loginForm.addEventListener('submit', (event) => handleLogin(event, onAuthenticated));
     registerForm.addEventListener('submit', handleRegister);
+
+    for (const control of controls) control.disabled = false;
 }
 
 function switchTo(mode) {
@@ -42,6 +65,8 @@ function switchTo(mode) {
 
 async function handleLogin(event, onAuthenticated) {
     event.preventDefault();
+    if (loginPending) return; // um login por vez
+    loginPending = true;
     const submitButton = qs('#login-submit');
     const errorEl = qs('#login-error');
     hide(errorEl);
@@ -58,12 +83,14 @@ async function handleLogin(event, onAuthenticated) {
         errorEl.textContent = loginErrorMessage(err);
         show(errorEl);
     } finally {
+        loginPending = false;
         setLoading(submitButton, false, 'Entrar');
     }
 }
 
 async function handleRegister(event) {
     event.preventDefault();
+    if (registerPending) return; // um cadastro por vez
     const submitButton = qs('#register-submit');
     const errorEl = qs('#register-error');
     hide(errorEl);
@@ -79,6 +106,7 @@ async function handleRegister(event) {
         return;
     }
 
+    registerPending = true;
     setLoading(submitButton, true, 'Enviando...');
     try {
         await register({ name, email, password });
@@ -88,6 +116,7 @@ async function handleRegister(event) {
         errorEl.textContent = registerErrorMessage(err);
         show(errorEl);
     } finally {
+        registerPending = false;
         setLoading(submitButton, false, 'Criar acesso');
     }
 }

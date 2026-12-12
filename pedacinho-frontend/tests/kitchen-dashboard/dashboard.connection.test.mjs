@@ -81,6 +81,10 @@ async function loadPage({ session = true } = {}) {
         '#login-form': new FakeElement('form'), '#register-form': new FakeElement('form'),
         '#show-register-button': new FakeElement('button'), '#show-login-button': new FakeElement('button'),
         '#back-to-login-button': new FakeElement('button'),
+        // K4: campos e botões que o authGate.js localiza e habilita ao inicializar
+        '#login-email': new FakeElement('input'), '#login-password': new FakeElement('input'), '#login-submit': new FakeElement('button'),
+        '#register-name': new FakeElement('input'), '#register-email': new FakeElement('input'),
+        '#register-password': new FakeElement('input'), '#register-submit': new FakeElement('button'),
     });
     env.alerts.length = 0; env.sockets.length = 0; env.timeouts.length = 0; env.requests.length = 0;
     env.reloads = 0; env.skew = 0; env.routes = {};
