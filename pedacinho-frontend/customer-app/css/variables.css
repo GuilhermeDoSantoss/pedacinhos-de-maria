@@ -4,19 +4,23 @@
     /* Identidade da marca: vermelho suave + branco suave, com a flor
        vermelha como elemento de reconhecimento. "Suave" aqui significa baixa
        saturação e alto valor — quente e acolhedor, não um vermelho de alerta
-       ou de fast-food agressivo. */
-    --color-bg: #FDF8F6;
+       ou de fast-food agressivo.
+       V1: os MESMOS tons, com mais presença — o vermelho da flor ficou mais vivo (e passou a ter contraste AA
+       com texto branco nos botões), o verde de "pronto" mais nítido, bordas e fundo mais quentes e o texto
+       auxiliar mais legível. Nenhum matiz novo. */
+    --color-bg: #FCF2EE;
     --color-surface: #FFFFFF;
-    --color-text: #3D2C28;
-    --color-text-muted: #8C7972;
-    --color-primary: #C97066;
-    --color-primary-hover: #B05A50;
-    --color-accent: #D98F86;
-    --color-success: #6B9080;
-    --color-success-bg: #EAF2EE;
-    --color-error: #C0574C;
-    --color-error-bg: #FCEEEC;
-    --color-border: #F0DFDA;
+    --color-text: #3A2622;
+    --color-text-muted: #7A625B;
+    --color-primary: #B8463D;
+    --color-primary-hover: #9C3A32;
+    --color-primary-soft: #E58B80; /* o mesmo vermelho, mais claro: degradês e brilhos */
+    --color-accent: #D9776B;
+    --color-success: #2F7155;
+    --color-success-bg: #E3F2EA;
+    --color-error: #B5382F;
+    --color-error-bg: #FCE9E6;
+    --color-border: #EBCFC7;
 
     --font-display: 'Fraunces', Georgia, serif;
     --font-body: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -30,8 +34,11 @@
     --radius-sm: 8px;
     --radius-md: 14px;
 
-    --shadow-card: 0 2px 8px rgba(61, 44, 40, 0.06);
-    --shadow-card-hover: 0 6px 20px rgba(61, 44, 40, 0.12);
+    --shadow-card: 0 4px 14px rgba(110, 52, 44, 0.10);
+    --shadow-card-hover: 0 12px 28px rgba(110, 52, 44, 0.20);
+    --shadow-button: 0 6px 16px rgba(184, 70, 61, 0.32);
+    --color-field-border: #9E7B72; /* o tom da borda, escurecido só para campos: contraste 3:1 com o fundo (WCAG 1.4.11) */
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 
     --max-content-width: 480px;
 }

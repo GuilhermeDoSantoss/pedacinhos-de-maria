@@ -847,3 +847,390 @@ main {
         --max-content-width: 800px;
     }
 }
+
+
+/* ==========================================================================
+   V1 — refinamento visual. Só apresentação: a mesma paleta com mais presença,
+   hierarquia mais clara e movimento curto. O movimento é CSS (transform e
+   opacity); quem decide quando acontece é js/ui/motion.js. Nada aqui esconde
+   conteúdo à espera de JavaScript, e o reset.css já reduz toda animação a
+   0,01 ms sob prefers-reduced-motion.
+   ========================================================================== */
+
+body {
+    background:
+        radial-gradient(620px 360px at 50% -80px, color-mix(in srgb, var(--color-primary) 8%, transparent), transparent 70%),
+        var(--color-bg);
+    background-repeat: no-repeat;
+}
+
+/* ---- Cabeçalho ---- */
+.app-header { background: none; padding-bottom: var(--space-md); }
+.app-header__flower {
+    width: 56px;
+    height: 56px;
+    filter: saturate(1.25) drop-shadow(0 6px 12px rgba(196, 83, 74, 0.28));
+    animation: flower-bloom 0.7s var(--ease-out) both;
+}
+@keyframes flower-bloom {
+    from { transform: scale(0.6) rotate(-40deg); opacity: 0; }
+    to { transform: none; opacity: 1; }
+}
+.app-header__title {
+    background: linear-gradient(100deg, var(--color-primary-hover), var(--color-primary));
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    letter-spacing: -0.02em;
+}
+.app-header__tagline { font-weight: 500; }
+
+/* ---- Barra de progresso do pedido (criada pelo motion.js; sem ele, simplesmente não existe) ---- */
+.step-progress {
+    height: 6px;
+    margin: 0 0 var(--space-md);
+    border-radius: 999px;
+    background: var(--color-border);
+    overflow: hidden;
+    opacity: 0;
+    transition: opacity 0.25s ease;
+}
+.step-progress--active { opacity: 1; }
+.step-progress__bar {
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--color-primary), var(--color-accent));
+    transform: scaleX(var(--progress, 0));
+    transform-origin: left;
+    transition: transform 0.45s var(--ease-out);
+}
+
+/* ---- Etapas ---- */
+.step { animation: step-enter 0.32s var(--ease-out); }
+.step__title { font-size: 1.5rem; letter-spacing: -0.01em; }
+.step__subtitle { color: var(--color-text-muted); }
+.menu-section > .step__subtitle {
+    font-family: var(--font-body);
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-primary-hover);
+}
+
+/* ---- Carregando ---- */
+#menu-loading::before,
+#step-pix > .step__subtitle:only-child::before {
+    content: '';
+    display: block;
+    width: 34px;
+    height: 34px;
+    margin: 0 auto var(--space-sm);
+    border-radius: 50%;
+    border: 3px solid var(--color-border);
+    border-top-color: var(--color-primary);
+    animation: spin 0.8s linear infinite; /* só existe enquanto a mensagem de espera está na tela */
+}
+#step-pix > .step__subtitle:only-child { text-align: center; padding: var(--space-xl) 0; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.menu-state--error {
+    padding: var(--space-md);
+    border-radius: var(--radius-md);
+    background: var(--color-error-bg);
+    border: 1px solid color-mix(in srgb, var(--color-error) 35%, transparent);
+    font-weight: 600;
+}
+
+/* ---- Cards de prato ---- */
+.meal-card {
+    /* um <button> centraliza o conteúdo na vertical: em linha de alturas diferentes a foto "descia". Coluna flex
+       mantém a foto sempre no topo. */
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--color-border);
+    transition: box-shadow 0.25s ease, transform 0.25s var(--ease-out), border-color 0.25s ease;
+}
+.meal-card:hover,
+.meal-card:focus-visible {
+    transform: translateY(-4px);
+    border-color: color-mix(in srgb, var(--color-primary) 45%, var(--color-border));
+}
+.meal-card:active { transform: translateY(-1px) scale(0.985); }
+.meal-card__image {
+    height: 150px;
+    background: linear-gradient(135deg, color-mix(in srgb, var(--color-accent) 30%, var(--color-surface)), color-mix(in srgb, var(--color-primary) 18%, var(--color-surface)));
+}
+.meal-card__content { flex: 1; display: flex; flex-direction: column; padding: var(--space-md) var(--space-sm) var(--space-sm); }
+.meal-card__name { font-size: 1.1rem; line-height: 1.25; color: var(--color-text); }
+.meal-card__description { flex: 1; font-size: 0.85rem; }
+.meal-card__footer { gap: var(--space-xs); flex-wrap: wrap; }
+.meal-card__price {
+    font-size: 1.1rem;
+    font-weight: 800;
+    color: var(--color-primary);
+    letter-spacing: -0.01em;
+}
+.meal-card__prep-time {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--color-accent) 16%, var(--color-surface));
+    color: var(--color-primary-hover);
+    font-size: 0.75rem;
+    font-weight: 700;
+}
+
+/* ---- Seleções (acompanhamento, bebidas, extras, tipo, pagamento) ---- */
+.side-dish-card,
+.drink-card,
+.extra-item,
+.order-type-option,
+.payment-option,
+.payment-mode,
+.consent__option {
+    background: var(--color-surface);
+    box-shadow: 0 1px 3px rgba(110, 52, 44, 0.06);
+    transition: border-color 0.18s ease, background-color 0.18s ease, transform 0.18s var(--ease-out), box-shadow 0.18s ease;
+}
+.side-dish-card:hover,
+.drink-card:hover,
+.extra-item:hover,
+.order-type-option:hover,
+.payment-option:hover,
+.payment-mode:hover:not(:disabled),
+.consent__option:hover { border-color: color-mix(in srgb, var(--color-primary) 55%, var(--color-border)); }
+.side-dish-card--selected,
+.drink-card:has(input:checked),
+.extra-item:has(input:checked),
+.order-type-option:has(input:checked),
+.payment-option:has(input:checked),
+.consent__option:has(input:checked) {
+    border-color: var(--color-primary);
+    background: color-mix(in srgb, var(--color-primary) 11%, var(--color-surface));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 18%, transparent), 0 6px 14px rgba(196, 83, 74, 0.14);
+}
+/* Marca de "escolhido" nos cards em que a caixa de seleção é invisível. */
+.side-dish-card,
+.order-type-option { position: relative; }
+.side-dish-card--selected::after,
+.drink-card:has(input:checked)::after,
+.order-type-option:has(input:checked)::after {
+    content: '✓';
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--color-primary);
+    color: var(--color-surface);
+    font-size: 0.8rem;
+    font-weight: 800;
+    line-height: 22px;
+    text-align: center;
+    animation: check-pop 0.28s var(--ease-out);
+}
+@keyframes check-pop { from { transform: scale(0); } to { transform: scale(1); } }
+.extra-item__price,
+.drink-card__price,
+.side-dish-card__price { font-weight: 700; }
+.extra-item:has(input:focus-visible),
+.payment-option:has(input:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.payment-mode:disabled { opacity: 1; background: color-mix(in srgb, var(--color-border) 45%, var(--color-surface)); color: var(--color-text-muted); border-style: dashed; box-shadow: none; }
+.payment-mode:not(:disabled) .payment-mode__chevron { color: var(--color-primary); transition: transform 0.2s var(--ease-out); }
+.payment-mode:hover:not(:disabled) .payment-mode__chevron { transform: translateX(4px); }
+.payment-mode:active:not(:disabled) { transform: scale(0.985); }
+
+/* ---- Totais ---- */
+.extras-total {
+    margin-top: var(--space-md);
+    padding: var(--space-sm) var(--space-md);
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--color-primary) 9%, var(--color-surface));
+    border: 1px solid color-mix(in srgb, var(--color-primary) 28%, transparent);
+    font-size: 1.1rem;
+    font-weight: 800;
+    transform-origin: right center;
+}
+.extras-total:empty { display: none; }
+.confirm-meal__price { font-size: 1.9rem; font-weight: 800; letter-spacing: -0.02em; }
+
+/* ---- Formulários ---- */
+.form-input { min-height: 48px; border-color: var(--color-field-border); transition: border-color 0.15s ease, box-shadow 0.15s ease; }
+.form-input:focus {
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-primary) 20%, transparent);
+}
+.form-error {
+    padding: var(--space-xs) var(--space-sm);
+    border-radius: var(--radius-sm);
+    background: var(--color-error-bg);
+    font-weight: 600;
+}
+
+/* ---- Botões ---- */
+.btn {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    min-height: 48px;
+    border-radius: 12px;
+    font-weight: 700;
+    transition: background-color 0.15s ease, opacity 0.15s ease, transform 0.12s ease, box-shadow 0.18s ease, border-color 0.15s ease;
+}
+.btn--primary {
+    background: linear-gradient(135deg, var(--color-primary), var(--color-primary-hover));
+    box-shadow: var(--shadow-button), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    text-shadow: 0 1px 1px rgba(110, 30, 24, 0.35);
+}
+.btn--primary:hover:not(:disabled) {
+    background: linear-gradient(135deg, var(--color-primary-hover), #862F28);
+    transform: translateY(-1px);
+    box-shadow: 0 10px 22px rgba(184, 70, 61, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+.btn:active:not(:disabled) { transform: scale(0.98); }
+.btn:disabled { box-shadow: none; }
+.btn--secondary { border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border)); background: var(--color-surface); }
+.btn--secondary:hover { border-color: var(--color-primary); color: var(--color-primary-hover); }
+.btn:focus-visible { outline: 3px solid var(--color-primary); outline-offset: 2px; }
+/* Onda curta a partir do ponto tocado (posição definida pelo motion.js). */
+.btn::after,
+.payment-mode::after {
+    content: '';
+    position: absolute;
+    left: var(--press-x, 50%);
+    top: var(--press-y, 50%);
+    width: 12px;
+    height: 12px;
+    margin: -6px 0 0 -6px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 0;
+    pointer-events: none;
+}
+.payment-mode { position: relative; overflow: hidden; }
+.is-pressed::after { animation: press-wave 0.45s ease-out; }
+@keyframes press-wave {
+    from { opacity: 0.25; transform: scale(1); }
+    to { opacity: 0; transform: scale(26); }
+}
+
+/* ---- PIX Copia e Cola ---- */
+.pix__steps {
+    padding: var(--space-md) var(--space-md) var(--space-md) calc(var(--space-lg) + var(--space-sm));
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-card);
+    font-size: 1.05rem;
+}
+.pix__steps li::marker { color: var(--color-primary); font-weight: 800; }
+.pix__code {
+    max-height: 8.5rem;
+    border: 2px dashed color-mix(in srgb, var(--color-primary) 55%, var(--color-border));
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+    font-size: 0.9rem;
+    line-height: 1.55;
+    letter-spacing: 0.01em;
+    transition: border-color 0.25s ease, background-color 0.25s ease;
+}
+.pix__copy { min-height: 56px; transition: background 0.2s ease, box-shadow 0.2s ease, transform 0.12s ease; }
+.pix__copy.is-copied {
+    background: var(--color-success);
+    box-shadow: 0 6px 16px rgba(47, 113, 85, 0.35);
+    animation: copied-pop 0.4s var(--ease-out);
+}
+.pix__copy.is-copied::before { content: '✓ '; }
+#step-pix:has(.pix__copy.is-copied) .pix__code {
+    border-color: var(--color-success);
+    background: var(--color-success-bg);
+}
+@keyframes copied-pop {
+    0% { transform: scale(1); }
+    45% { transform: scale(1.03); }
+    100% { transform: scale(1); }
+}
+.pix__status[role="status"]:not(:empty) { color: var(--color-success); font-weight: 700; }
+.pix__countdown {
+    padding: var(--space-sm);
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--color-primary) 8%, var(--color-surface));
+    font-variant-numeric: tabular-nums;
+    color: var(--color-primary-hover);
+}
+/* troca de estado do pagamento (aguardando → expirado → novo código): o conteúdo novo entra suave */
+#step-pix.is-swapping > * { animation: step-enter 0.3s var(--ease-out) both; }
+
+/* ---- Confirmação ---- */
+.confirmation__icon {
+    width: 72px;
+    height: 72px;
+    font-size: 2.2rem;
+    font-weight: 800;
+    background: var(--color-success);
+    color: var(--color-surface);
+    box-shadow: 0 0 0 8px var(--color-success-bg), 0 10px 22px rgba(47, 113, 85, 0.3);
+}
+.is-celebrating .confirmation__icon { animation: confirm-pop 0.6s var(--ease-out) both; }
+.is-celebrating .confirmation__title,
+.is-celebrating .confirmation__order-code,
+.is-celebrating .confirmation__details { animation: step-enter 0.45s var(--ease-out) both; }
+.is-celebrating .confirmation__title { animation-delay: 0.12s; }
+.is-celebrating .confirmation__order-code { animation-delay: 0.2s; }
+.is-celebrating .confirmation__details { animation-delay: 0.28s; }
+@keyframes confirm-pop {
+    0% { transform: scale(0.3); opacity: 0; }
+    60% { transform: scale(1.12); opacity: 1; }
+    100% { transform: scale(1); }
+}
+.confirmation__order-code {
+    display: inline-block;
+    padding: 4px 14px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface));
+    color: var(--color-primary-hover);
+    font-size: 1.15rem;
+    font-weight: 700;
+}
+.confirmation__details { border: 1px solid var(--color-border); }
+.confirmation__total-value { font-size: 1.25rem; }
+.confirmation__payment-notice {
+    border-color: color-mix(in srgb, var(--color-primary) 45%, var(--color-border));
+    background: color-mix(in srgb, var(--color-primary) 6%, var(--color-surface));
+}
+.status-badge { background: var(--color-primary); transition: background-color 0.3s ease; }
+.status-badge.is-updated { animation: copied-pop 0.45s var(--ease-out); }
+.confirmation__ready-message { border: 1px solid color-mix(in srgb, var(--color-success) 40%, transparent); animation: step-enter 0.4s var(--ease-out); }
+
+/* ---- Entradas e retornos controlados pelo motion.js ---- */
+.is-entering { animation: card-enter 0.42s var(--ease-out) both; animation-delay: calc(var(--enter-index, 0) * 55ms); }
+@keyframes card-enter {
+    from { opacity: 0; transform: translateY(14px) scale(0.98); }
+    to { opacity: 1; transform: none; }
+}
+.is-picked { animation: pick-pop 0.32s var(--ease-out); }
+@keyframes pick-pop {
+    0% { transform: scale(1); }
+    40% { transform: scale(0.965); }
+    100% { transform: scale(1); }
+}
+.is-bumped { animation: total-bump 0.38s var(--ease-out); }
+@keyframes total-bump {
+    0% { transform: scale(1); }
+    45% { transform: scale(1.06); }
+    100% { transform: scale(1); }
+}
+
+/* ---- Responsivo ---- */
+@media (max-width: 374px) {
+    .meal-card__image { height: 120px; }
+    .step__actions { flex-direction: column-reverse; }
+}
+@media (min-width: 640px) {
+    .meal-card__image { height: 180px; }
+    .meal-card__content { padding: var(--space-md); }
+    .side-dish-grid, .drink-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 1024px) {
+    .meal-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

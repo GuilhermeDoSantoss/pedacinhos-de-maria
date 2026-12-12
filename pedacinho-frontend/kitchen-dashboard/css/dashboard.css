@@ -3,22 +3,24 @@
        tela de cozinha fica exposta a luz forte e é lida de longe. A cor
        primária usa o vermelho suave da marca (mesmo tom do Customer App),
        ajustado para ter contraste suficiente sobre fundo escuro. */
-    --color-bg: #1F1614;
-    --color-surface: #2B1F1C;
-    --color-surface-elevated: #382924;
-    --color-text: #F5EAE6;
-    --color-text-muted: #B39C94;
-    --color-border: #4A362F;
-    --color-primary: #E08579;
+    --color-bg: #1D1311;
+    --color-surface: #2E1F1B;
+    --color-surface-elevated: #3D2A24;
+    --color-text: #F8EDE9;
+    --color-text-muted: #C4ACA3;
+    --color-border: #5A3F36;
+    /* V1: os mesmos tons, mais vivos e com mais contraste entre fundo, coluna e ticket. Nenhum matiz novo. */
+    --color-primary: #EC7B6C;
+    --color-primary-soft: #F6A597; /* o mesmo vermelho, mais claro: degradês, códigos e foco */
 
-    --color-waiting: #E08579;
-    --color-preparing: #7FA89A;
-    --color-ready: #6B9080;
-    --color-delivered: #6B5D56;
+    --color-waiting: #EC7B6C;
+    --color-preparing: #6FB8A2;
+    --color-ready: #5FA588;
+    --color-delivered: #8A756B;
 
-    --color-timer-green: #6B9080;
-    --color-timer-yellow: #D9A441;
-    --color-timer-red: #D1554A;
+    --color-timer-green: #5FA588;
+    --color-timer-yellow: #E8AE3A;
+    --color-timer-red: #E0503F;
 }
 
 body {
@@ -69,7 +71,7 @@ body {
     padding: 2rem 3.5rem;
     font-size: 2rem;
     box-shadow: 0 8px 24px rgba(224, 133, 121, 0.35);
-    animation: shift-button-pulse 2.5s ease-in-out infinite;
+    animation: shift-button-pulse 2.5s ease-in-out 3; /* V1: chama a atenção ao abrir a tela e para (antes era em laço) */
 }
 
 @keyframes shift-button-pulse {
@@ -148,7 +150,6 @@ body {
 
 .ticket[data-timer-state="RED"] {
     border-color: var(--color-timer-red);
-    animation: ticket-pulse 1.5s ease-in-out infinite;
 }
 
 @keyframes ticket-pulse {
@@ -427,4 +428,295 @@ body {
         flex: 1;
         width: auto;
     }
+}
+
+
+/* ==========================================================================
+   V1 — refinamento visual. Só apresentação: a mesma paleta com mais contraste
+   e presença, colunas mais distintas e movimento curto. O movimento é CSS
+   (transform/opacity) e quem decide quando acontece é js/ui/motion.js, que só
+   observa o quadro — a lógica de pedidos, WebSocket e sessão não muda.
+   Regra da cozinha: nada pisca nem balança em laço, e nenhuma animação muda o
+   tamanho ou a posição de um botão.
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+body {
+    background:
+        radial-gradient(900px 420px at 100% -10%, rgba(236, 123, 108, 0.10), transparent 60%),
+        var(--color-bg);
+    background-repeat: no-repeat;
+    line-height: 1.4;
+}
+
+/* ---- Botões ---- */
+.btn,
+.ticket__action,
+.ticket__optout-button,
+.ticket__contact {
+    position: relative;
+    overflow: hidden;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.18s ease, opacity 0.15s ease, filter 0.15s ease;
+}
+.btn::after,
+.ticket__action::after,
+.ticket__optout-button::after,
+.ticket__contact::after {
+    content: '';
+    position: absolute;
+    left: var(--press-x, 50%);
+    top: var(--press-y, 50%);
+    width: 12px;
+    height: 12px;
+    margin: -6px 0 0 -6px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 0;
+    pointer-events: none;
+}
+.is-pressed::after { animation: press-wave 0.45s ease-out; }
+@keyframes press-wave {
+    from { opacity: 0.25; transform: scale(1); }
+    to { opacity: 0; transform: scale(26); }
+}
+:focus-visible { outline: 3px solid var(--color-primary-soft); outline-offset: 2px; }
+
+/* ---- Início de turno ---- */
+.shift-gate__content h1 { letter-spacing: -0.01em; }
+.shift-gate .btn--primary {
+    background: linear-gradient(135deg, var(--color-primary-soft), var(--color-primary) 60%);
+    box-shadow: 0 12px 34px rgba(236, 123, 108, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+.shift-gate__flower,
+.board__flower { filter: saturate(1.3) brightness(1.12); }
+
+/* ---- Cabeçalho ---- */
+.board__header {
+    background: linear-gradient(180deg, rgba(236, 123, 108, 0.08), transparent);
+    border-bottom-color: color-mix(in srgb, var(--color-primary) 25%, var(--color-border));
+    position: relative;
+}
+.board__title { font-size: 1.4rem; letter-spacing: -0.01em; }
+/* Conexão restabelecida e pedidos recarregados: uma faixa verde passa uma vez sob o cabeçalho. */
+.board__header::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -2px;
+    height: 3px;
+    background: linear-gradient(90deg, transparent, var(--color-ready), transparent);
+    transform: scaleX(0);
+    opacity: 0;
+    pointer-events: none;
+}
+.board--synced .board__header::after { animation: synced-sweep 1.1s ease-out; }
+@keyframes synced-sweep {
+    0% { transform: scaleX(0); opacity: 1; }
+    70% { transform: scaleX(1); opacity: 1; }
+    100% { transform: scaleX(1); opacity: 0; }
+}
+
+/* ---- Avisos ---- */
+.board-error {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    padding: var(--space-md);
+    background: #D0412E; /* o vermelho de alerta um pouco mais fundo: texto branco com contraste AA */
+    color: #fff;
+    font-size: 1.05rem;
+    font-weight: 700;
+    border-radius: var(--radius-md);
+    border-left: 6px solid rgba(0, 0, 0, 0.28);
+    box-shadow: 0 10px 26px rgba(224, 80, 63, 0.35);
+}
+.board-error::before { content: '⚠'; font-size: 1.3rem; line-height: 1; }
+.board-error.is-entering { animation: notice-enter 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes notice-enter {
+    from { opacity: 0; transform: translateY(-8px); }
+    to { opacity: 1; transform: none; }
+}
+
+/* ---- Colunas: cada estado com a sua cor (as mesmas de sempre), agora no topo, no título e no contador ---- */
+#column-waiting { --column-color: var(--color-waiting); }
+#column-preparing { --column-color: var(--color-preparing); }
+#column-ready { --column-color: var(--color-ready); }
+#column-delivered { --column-color: var(--color-delivered); }
+.column {
+    border-top-width: 5px;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--column-color) 11%, var(--color-surface)), var(--color-surface) 180px);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+}
+.column__title {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    color: var(--color-text);
+    font-size: 1.05rem;
+    font-weight: 800;
+}
+.column__title::before {
+    content: '';
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--column-color);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--column-color) 25%, transparent);
+}
+/* Contador de pedidos da coluna (criado pelo motion.js). */
+.column__count {
+    margin-left: auto;
+    min-width: 30px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--column-color) 24%, var(--color-surface-elevated));
+    border: 1px solid color-mix(in srgb, var(--column-color) 55%, transparent);
+    color: var(--color-text);
+    font-size: 0.95rem;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+}
+.column__count.is-bumped { animation: count-bump 0.35s cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes count-bump {
+    0% { transform: scale(1); }
+    45% { transform: scale(1.25); }
+    100% { transform: scale(1); }
+}
+#column-delivered .ticket { opacity: 0.82; }
+
+/* ---- Ticket ---- */
+.ticket {
+    position: relative;
+    background: var(--color-surface-elevated);
+    border: 1px solid var(--color-border);
+    border-left: 5px solid var(--column-color, var(--color-border));
+    border-radius: var(--radius-md);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
+}
+.ticket[data-timer-state="YELLOW"] { border-color: color-mix(in srgb, var(--color-timer-yellow) 70%, var(--color-border)); border-left-color: var(--color-timer-yellow); }
+/* Atrasado: borda e brilho vermelhos FIXOS — destaca sem piscar em laço. */
+.ticket[data-timer-state="RED"] {
+    border-color: var(--color-timer-red);
+    border-left-color: var(--color-timer-red);
+    box-shadow: 0 0 0 2px rgba(224, 80, 63, 0.35), 0 8px 22px rgba(224, 80, 63, 0.28);
+    animation: ticket-late 0.9s ease-out 2; /* dois pulsos ao ficar atrasado, depois fica parado */
+}
+@keyframes ticket-late {
+    0% { box-shadow: 0 0 0 0 rgba(224, 80, 63, 0.7), 0 8px 22px rgba(224, 80, 63, 0.28); }
+    100% { box-shadow: 0 0 0 12px rgba(224, 80, 63, 0), 0 8px 22px rgba(224, 80, 63, 0.28); }
+}
+.ticket__header { padding-bottom: var(--space-xs); border-bottom: 1px dashed var(--color-border); }
+.ticket__code { font-size: 1.15rem; color: var(--color-primary-soft); }
+.ticket__timer { padding: 3px 12px; font-size: 0.78rem; letter-spacing: 0.03em; color: #10201a; }
+.ticket[data-timer-state="RED"] .ticket__timer { background: #D0412E; color: #fff; }
+.ticket__customer { font-size: 1.25rem; letter-spacing: -0.01em; }
+.ticket__meal { color: var(--color-text); font-size: 1.05rem; font-weight: 600; }
+.ticket__side-dish { font-weight: 600; }
+.ticket__extras { color: var(--color-text); font-style: normal; }
+.ticket__drinks { margin-bottom: var(--space-sm); font-size: 0.95rem; }
+.ticket__drinks-label { color: var(--color-text-muted); font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+.ticket__drinks-list { list-style: none; }
+.ticket__drinks-list li::before { content: '• '; color: var(--color-primary); }
+.ticket__drinks-empty { color: var(--color-text-muted); }
+.ticket__badge { background: color-mix(in srgb, var(--color-border) 80%, var(--color-surface)); padding: 4px 11px; font-weight: 700; }
+.ticket__badge--takeaway { background: var(--color-waiting); }
+.ticket__badge--dine_in { background: var(--color-preparing); color: #10201a; }
+/* Observação do cliente: é o que mais se perde na correria — ganha caixa própria. */
+.ticket__observation {
+    padding: var(--space-xs) var(--space-sm);
+    border-left: 3px solid var(--color-timer-yellow);
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    background: color-mix(in srgb, var(--color-timer-yellow) 12%, transparent);
+    color: var(--color-text);
+    font-size: 0.95rem;
+}
+.ticket__cutlery { color: var(--color-text); }
+.ticket__price { font-size: 1.1rem; color: var(--color-primary-soft); }
+.ticket__action {
+    min-height: 52px;
+    font-size: 1.05rem;
+    font-weight: 800;
+    background: linear-gradient(135deg, var(--color-primary-soft), var(--color-primary) 60%);
+    box-shadow: 0 6px 16px rgba(236, 123, 108, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+.ticket__action:hover { opacity: 1; filter: brightness(1.08); box-shadow: 0 10px 22px rgba(236, 123, 108, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.28); }
+.ticket__action:active { filter: brightness(0.94); }
+/* Clique registrado: o botão escurece por um instante (sem mudar de tamanho nem de lugar). */
+.ticket__action.is-sent { animation: action-sent 0.5s ease-out; }
+@keyframes action-sent {
+    0% { filter: brightness(0.8); }
+    100% { filter: brightness(1); }
+}
+#column-preparing .ticket__action { background: linear-gradient(135deg, #8FD0BC, var(--color-preparing) 60%); color: #10201a; box-shadow: 0 6px 16px rgba(111, 184, 162, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.28); }
+#column-ready .ticket__action { background: linear-gradient(135deg, #7FC2A6, var(--color-ready) 60%); color: #10201a; box-shadow: 0 6px 16px rgba(95, 165, 136, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.28); }
+
+/* O botão de aviso herdava o fundo claro padrão do navegador. */
+.ticket__contact {
+    width: 100%;
+    min-height: 48px;
+    justify-content: center;
+    padding: var(--space-xs) var(--space-sm);
+    border: 1px solid color-mix(in srgb, var(--color-ready) 60%, var(--color-border));
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--color-ready) 16%, transparent);
+    color: var(--color-text);
+    font-size: 0.95rem;
+}
+.ticket__contact:hover { text-decoration: none; background: color-mix(in srgb, var(--color-ready) 28%, transparent); }
+.ticket__contact:disabled { opacity: 0.55; }
+.ticket__contact[aria-busy="true"],
+.ticket__optout-button[aria-busy="true"] { cursor: wait; opacity: 0.7; }
+.ticket__notify-status,
+.ticket__optout-status { font-weight: 600; }
+.ticket__optout-button:hover:not(:disabled) { border-color: var(--color-text-muted); color: var(--color-text); }
+.optout-form__input {
+    background: var(--color-bg);
+    color: var(--color-text);
+    border-color: var(--color-delivered); /* contraste 3:1 da borda do campo (WCAG 1.4.11) */
+}
+.optout-form__input::placeholder { color: var(--color-text-muted); opacity: 0.7; }
+.optout-form__submit:hover,
+.board__logout:hover { border-color: var(--color-primary); background: color-mix(in srgb, var(--color-primary) 16%, var(--color-surface-elevated)); }
+.board__logout { border: 1px solid var(--color-border); }
+.optout-form__status--ok, .ticket__optout-status--ok, .ticket__notify-status--ok { color: #8FD0B4; }
+.optout-form__status--error, .ticket__optout-status--error, .ticket__notify-status--error { color: #FF9A8C; }
+
+/* ---- Entradas controladas pelo motion.js (uma vez cada; depois a classe é removida) ---- */
+.ticket.is-entering { animation: ticket-enter 0.4s cubic-bezier(0.22, 1, 0.36, 1) both; animation-delay: calc(var(--enter-index, 0) * 50ms); }
+@keyframes ticket-enter {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: none; }
+}
+/* Pedido novo: entra e fica com um contorno que some em poucos segundos. */
+.ticket.is-new { animation: ticket-enter 0.4s cubic-bezier(0.22, 1, 0.36, 1) both, ticket-new 3.2s ease-out both; }
+@keyframes ticket-new {
+    0%, 55% { box-shadow: 0 0 0 3px var(--color-primary), 0 10px 26px rgba(236, 123, 108, 0.45); }
+    100% { box-shadow: 0 0 0 0 transparent, 0 6px 16px rgba(0, 0, 0, 0.3); }
+}
+/* Pedido que mudou de coluna: chega e é destacado com a cor da coluna nova. */
+.ticket.is-moved { animation: ticket-enter 0.35s cubic-bezier(0.22, 1, 0.36, 1) both, ticket-moved 1.6s ease-out both; }
+@keyframes ticket-moved {
+    0%, 40% { box-shadow: 0 0 0 3px var(--column-color), 0 10px 24px rgba(0, 0, 0, 0.4); }
+    100% { box-shadow: 0 0 0 0 transparent, 0 6px 16px rgba(0, 0, 0, 0.3); }
+}
+.is-entering-view { animation: view-enter 0.35s cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes view-enter {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: none; }
+}
+
+/* ---- Tablets e notebooks ---- */
+@media (max-width: 1100px) {
+    .column { min-height: 0; }
+    .board__title { font-size: 1.2rem; }
+}
+@media (min-width: 1101px) and (max-width: 1280px) {
+    .columns { gap: var(--space-sm); padding: var(--space-md); }
+    .column { padding: var(--space-sm); }
+    .ticket { padding: var(--space-sm); }
 }
