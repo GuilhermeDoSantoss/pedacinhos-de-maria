@@ -233,6 +233,13 @@ body {
     background: var(--color-preparing);
 }
 
+/* Pagamento: verde só para o que já foi pago online; "cobrar no balcão" fica no selo neutro. Mesmo par de cores do
+   botão "marcar como entregue", conferido em tests/kitchen-dashboard/contrast.test.mjs. */
+.ticket__badge--paid {
+    background: var(--color-ready);
+    color: #10201A;
+}
+
 .ticket__contact {
     display: inline-flex;
     align-items: center;

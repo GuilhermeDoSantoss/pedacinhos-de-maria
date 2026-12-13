@@ -3,6 +3,18 @@ import { createElement, formatCurrency } from '../utils/domHelpers.js';
 const ORDER_TYPE_LABELS = { DINE_IN: 'Local', TAKEAWAY: 'Viagem' };
 const PAYMENT_LABELS = { CASH: 'Dinheiro', PIX: 'PIX', CREDIT_CARD: 'Crédito', DEBIT_CARD: 'Débito' };
 
+/**
+ * Selo de pagamento do ticket. Pedido ONLINE só chega à cozinha depois do PIX confirmado pelo backend: está pago.
+ * Pedido de balcão (ou antigo, sem paymentMode) é cobrado no restaurante, na forma que o cliente escolheu: o sistema
+ * não registra esse pagamento e o selo nunca diz "pago".
+ */
+export function paymentBadge(order) {
+    const method = PAYMENT_LABELS[order.paymentMethod] ?? 'a combinar';
+    return order.paymentMode === 'ONLINE'
+        ? { text: `Pago online · ${method}`, kind: 'paid' }
+        : { text: `Cobrar no balcão · ${method}`, kind: 'due' };
+}
+
 const NEXT_ACTION_LABEL = {
     RECEIVED: 'Iniciar preparo',
     PREPARING: 'Marcar como pronto',
@@ -92,7 +104,8 @@ export function createOrderTicket(order, onAdvance, onNotifyReady, onOptOut = nu
             createElement('span', { className: `ticket__badge ticket__badge--${order.orderType.toLowerCase()}` },
                 [ORDER_TYPE_LABELS[order.orderType]]),
             createElement('span', { className: 'ticket__badge' }, [order.pickupTime]),
-            createElement('span', { className: 'ticket__badge' }, [PAYMENT_LABELS[order.paymentMethod]]),
+            createElement('span', { className: `ticket__badge ticket__badge--${paymentBadge(order).kind}` },
+                [paymentBadge(order).text]),
         ]),
 
         // Clicar no telefone dispara o envio automático da mensagem de
