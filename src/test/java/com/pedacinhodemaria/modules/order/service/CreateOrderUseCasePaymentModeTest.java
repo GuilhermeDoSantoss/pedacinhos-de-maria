@@ -143,4 +143,48 @@ class CreateOrderUseCasePaymentModeTest {
 
         verify(orderRepository).save(argThat(order -> order.getStatus() == OrderStatus.RECEIVED));
     }
+
+    // ---------- Regras de negócio de pagamento (release candidate) ----------
+
+    /** Balcão: as quatro formas presenciais vão direto para a cozinha, sem cobrança online nem espera por pagamento. */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(PaymentMethod.class)
+    void everyCounterPaymentMethodGoesStraightToTheKitchenWithoutAnyOnlinePayment(PaymentMethod method) {
+        stubOrderPersistence();
+        onlineAvailable = false; // nenhum provedor configurado: o balcão não depende dele
+
+        assertThat(useCase.execute(request(method, PaymentMode.AT_COUNTER))).isNotNull();
+
+        verify(orderRepository).save(argThat(order -> order.getStatus() == OrderStatus.RECEIVED
+                && order.getPaymentMode() == PaymentMode.AT_COUNTER
+                && order.getPaymentMethod() == method
+                && order.getConfirmedAt() == null)); // confirmedAt só existe para pagamento online confirmado
+        verify(eventPublisher).publishOrderCreated(any());
+    }
+
+    /** Online: só PIX. Dinheiro, crédito e débito são recusados antes de qualquer gravação. */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = PaymentMethod.class, mode = org.junit.jupiter.params.provider.EnumSource.Mode.EXCLUDE, names = "PIX")
+    void onlineRefusesEveryMethodThatIsNotPix(PaymentMethod method) {
+        assertThatThrownBy(() -> useCase.execute(request(method, PaymentMode.ONLINE)))
+                .isInstanceOf(InvalidPaymentModeException.class);
+
+        verifyNoInteractions(menuService, orderRepository, eventPublisher);
+    }
+
+    /**
+     * A entrega pelo WebSocket é o aviso, não o pedido: se ela falhar, o pedido de balcão já está gravado e o cliente
+     * recebe a confirmação normalmente (a cozinha o vê na próxima sincronização da tela).
+     */
+    @Test
+    void aCounterOrderIsKeptAndConfirmedToTheCustomerEvenWhenTheWebSocketPublishFails() {
+        stubOrderPersistence();
+        org.mockito.Mockito.doThrow(new org.springframework.messaging.MessageDeliveryException("broker fora"))
+                .when(eventPublisher).publishOrderCreated(any());
+
+        assertThat(useCase.execute(request(PaymentMethod.CASH, PaymentMode.AT_COUNTER))).isNotNull();
+
+        verify(orderRepository).save(argThat(order -> order.getStatus() == OrderStatus.RECEIVED));
+        verify(orderRepository, never()).delete(any());
+    }
 }
