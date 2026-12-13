@@ -71,3 +71,13 @@ for (const hostname of ['preview-123.onrender.com', 'pedacinhos-de-maria.onrende
         assert.match(page.notices[0].textContent, /não está configurado/);
     });
 }
+
+test('hostname de homologação da Landing: links só para os apps de homologação', async () => {
+    const page = await loadLanding('pedacinhos-de-maria-hml.onrender.com');
+    assert.deepEqual(page.hrefs, {
+        customer: 'https://pedacinho-customer-hml.onrender.com/',
+        kitchen: 'https://pedacinho-dashboard-hml.onrender.com/',
+        admin: 'https://pedacinho-admin-hml.onrender.com/',
+    });
+    assert.equal(page.notices.length, 0);
+});

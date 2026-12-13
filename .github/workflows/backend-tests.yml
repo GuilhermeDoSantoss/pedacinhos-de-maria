@@ -23,6 +23,12 @@ name: Backend Tests (MongoDB descartável)
 # nem rede além do registro do npm, e não publica nada. Cada suíte é um passo próprio: a falha de qualquer uma
 # reprova o job. O "node --test" devolve sucesso quando o padrão de arquivos não encontra nenhum teste, então as
 # quatro suítes de frontend passam por um verificador que também reprova a suíte sem nenhum teste aprovado.
+# Quarto job, "infra": valida infra/template.yaml (cfn-lint e sam validate --lint), roda o sam build e um smoke dos
+# pacotes gerados (scripts/infra/smoke-sam-handlers.mjs). Não usa credenciais da AWS e nunca executa sam deploy.
+#
+# Quinto job, "e2e-local": e2e/README.md. Backend real (jar), MongoDB e ElasticMQ (SQS) descartáveis como serviços do
+# job, Lambdas reais, OpenPix e Meta SIMULADAS e Chromium headless. Nenhuma chamada a provedor real, nenhum segredo:
+# todos os segredos da execução são gerados pela própria suíte. Logs e capturas de tela ficam como artefato.
 # Gatilhos: além de master e de pull requests, o push da branch de integração também executa os Quality Gates
 # (o projeto valida essa branch sem abrir pull request). Só testa; nenhum gatilho publica ou faz deploy.
 on:
@@ -66,10 +72,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -179,7 +185,7 @@ jobs:
 
       - name: Guardar relatórios do Surefire
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: surefire-${{ matrix.suite }}
           path: target/surefire-reports
@@ -193,13 +199,13 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       # Node 22: o mesmo runtime das Lambdas (infra/template.yaml, nodejs22.x).
       - name: Node 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
 
@@ -254,6 +260,16 @@ jobs:
         shell: bash
         run: bash "$RUNNER_TEMP/run-suite.sh" landing-page npm run test:landing
 
+      # Incidente de 13/12/2026: um import quebrado derrubou o Customer App inteiro. Resolve os imports e os assets
+      # dos quatro frontends.
+      - name: Imports e assets dos quatro frontends
+        working-directory: pedacinho-frontend
+        shell: bash
+        run: bash "$RUNNER_TEMP/run-suite.sh" imports npm run test:imports
+
+      - name: Janela do keep-alive (decisão de horário)
+        run: bash scripts/keep-alive-window-selftest.sh
+
       - name: Webhook Lambda (testes, lint e build)
         working-directory: webhook-lambda
         run: |
@@ -269,3 +285,131 @@ jobs:
           npm test
           npm run lint
           npm run build
+
+  infra:
+    name: infra
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Node 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Ferramentas (cfn-lint e SAM CLI)
+        run: python -m pip install --quiet cfn-lint aws-sam-cli
+
+      # Sem credenciais: AWS_DEFAULT_REGION só satisfaz o SAM CLI, que valida localmente.
+      - name: cfn-lint e sam validate
+        env:
+          AWS_DEFAULT_REGION: us-east-1
+          SAM_CLI_TELEMETRY: "0"
+        run: |
+          cfn-lint infra/template.yaml
+          sam validate --lint -t infra/template.yaml
+
+      - name: sam build (esbuild das duas Lambdas, versões fixas no package.json)
+        env:
+          AWS_DEFAULT_REGION: us-east-1
+          SAM_CLI_TELEMETRY: "0"
+        run: |
+          (cd webhook-lambda && npm ci)
+          (cd consumer-lambda && npm ci)
+          sam build -t infra/template.yaml --build-dir .aws-sam/build
+
+      # O @aws-sdk fica fora do pacote do webhook (já existe no runtime nodejs22.x da Lambda); aqui vem do node_modules.
+      - name: Smoke dos pacotes gerados
+        shell: bash
+        run: NODE_PATH=webhook-lambda/node_modules node scripts/infra/smoke-sam-handlers.mjs .aws-sam/build | tee -a "$GITHUB_STEP_SUMMARY"
+
+  e2e:
+    name: e2e-local
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      mongo:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1}).ok' || exit 1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      sqs:
+        image: softwaremill/elasticmq-native:1.6.11
+        ports:
+          - 9324:9324
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Node 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Garantir que nenhuma configuração real veio do ambiente
+        run: |
+          for name in MONGODB_URI SPRING_PROFILES_ACTIVE PAYMENT_PROVIDER APP_OPENPIX_APP_ID WHATSAPP_ACCESS_TOKEN; do
+            if [ -n "${!name+x}" ]; then
+              echo "::error::variável $name definida no ambiente do CI"
+              exit 1
+            fi
+          done
+
+      - name: Build do backend e das Lambdas
+        run: |
+          mvn -B -ntp -q -DskipTests package
+          (cd webhook-lambda && npm ci && npm run build)
+          (cd consumer-lambda && npm ci && npm run build)
+
+      - name: Dependências do E2E e Chromium
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: E2E local (provedores simulados)
+        working-directory: e2e
+        env:
+          E2E_MONGO_URI: mongodb://127.0.0.1:27017
+          E2E_SQS_ENDPOINT: http://127.0.0.1:9324
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee ../target/e2e-output.txt
+          grep -E "^# (tests|pass|fail)" ../target/e2e-output.txt | sed 's/^/E2E local: /' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar logs e capturas do E2E
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-local
+          path: |
+            target/e2e
+            target/e2e-output.txt
+          retention-days: 7
+          if-no-files-found: warn

@@ -1,7 +1,8 @@
 package com.pedacinhodemaria.modules.order.service;
 
 import com.pedacinhodemaria.shared.exception.InvalidPickupTimeException;
-import lombok.RequiredArgsConstructor;
+import com.pedacinhodemaria.config.ClockConfig;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
@@ -15,7 +16,6 @@ import java.time.ZoneId;
  * ser criado com um horário de retirada já passado.
  */
 @Component
-@RequiredArgsConstructor
 public class PickupTimePolicy {
 
     public static final LocalTime OPENING_TIME = LocalTime.of(11, 00);
@@ -39,6 +39,15 @@ public class PickupTimePolicy {
     private static final ZoneId RESTAURANT_ZONE = ZoneId.of("America/Sao_Paulo");
 
     private final Clock clock;
+
+    public PickupTimePolicy(Clock clock) {
+        this.clock = clock;
+    }
+
+    @Autowired
+    public PickupTimePolicy(ClockConfig.PickupPolicyClock pickupPolicyClock) {
+        this(pickupPolicyClock.clock());
+    }
 
     public LocalTime getOpeningTime() {
         return OPENING_TIME;

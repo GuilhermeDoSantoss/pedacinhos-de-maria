@@ -15,6 +15,12 @@ const PRODUCTION_LINKS = {
     admin: 'https://pedacinho-admin.onrender.com/',
     kitchen: 'https://pedacinho-dashboard.onrender.com/',
 };
+const HOMOLOGATION_HOSTNAMES = ['pedacinhos-de-maria-hml.onrender.com'];
+const HOMOLOGATION_LINKS = {
+    customer: 'https://pedacinho-customer-hml.onrender.com/',
+    admin: 'https://pedacinho-admin-hml.onrender.com/',
+    kitchen: 'https://pedacinho-dashboard-hml.onrender.com/',
+};
 const LOCAL_PORTS = { customer: 5500, admin: 5502, kitchen: 5501 };
 const LOOPBACK_HOSTNAMES = ['localhost', '127.0.0.1', '0.0.0.0', '[::1]'];
 
@@ -31,6 +37,7 @@ function isPrivateNetworkHostname(hostname) {
 function resolveLinks(hostname) {
     const host = String(hostname ?? '').toLowerCase();
     if (PRODUCTION_HOSTNAMES.includes(host)) return PRODUCTION_LINKS;
+    if (HOMOLOGATION_HOSTNAMES.includes(host)) return HOMOLOGATION_LINKS;
     const devHost = LOOPBACK_HOSTNAMES.includes(host) ? 'localhost' : (isPrivateNetworkHostname(host) ? host : null);
     if (!devHost) return null;
     return Object.fromEntries(Object.entries(LOCAL_PORTS).map(([key, port]) => [key, `http://${devHost}:${port}`]));

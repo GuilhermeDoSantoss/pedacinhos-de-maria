@@ -31,6 +31,12 @@ clones antigos continuam com o valor. A ação obrigatória é **rotacionar e re
 1. **Database Access → Add New Database User**: criar um usuário **novo** (nome diferente do antigo), senha gerada
    pelo Atlas com 24+ caracteres, papel `readWrite` **somente** no banco da aplicação (não `atlasAdmin`, não
    `readWriteAnyDatabase`).
+   - `readWrite` basta para operar e para subir a aplicação. Isso foi validado com MongoDB 7 com autenticação,
+     depois da correção do `MongoIndexInitializer` na PR #3; antes dela, o segundo deploy falhava por falta de
+     `collMod`.
+   - **Exceção:** mudar `ORDER_RETENTION_DAYS` ou ligar ou ajustar a retenção dos avisos de WhatsApp altera
+     índices TTL com `collMod`, que o `readWrite` não permite. Nesses casos, adicione um *custom role* com a ação
+     `collMod` no banco da aplicação durante a mudança, ou mantenha os valores atuais.
 2. **Network Access**: revisar a lista de IPs. Se houver `0.0.0.0/0`, registrar como risco (o Render free não tem IP
    fixo); se o plano permitir, restringir aos IPs de saída do Render.
 3. **Project → Activity Feed / Database Access History**: verificar acessos com o usuário antigo desde 25/07/2026 (data

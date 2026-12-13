@@ -6,8 +6,8 @@
          Google, API e WebSocket do backend. http/ws na porta 8080 é só para desenvolvimento local: numa página https o
          navegador bloqueia essas conexões como conteúdo misto. Ao mudar scripts, estilos inline ou hosts, atualizar
          aqui e o teste de CSP da suíte. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; font-src https://fonts.gstatic.com; style-src 'self' https://fonts.googleapis.com; manifest-src 'self'; script-src 'self'; img-src 'self' data: https://pedacinho-de-maria.onrender.com; connect-src https://pedacinho-de-maria.onrender.com wss://pedacinho-de-maria.onrender.com http://*:8080 ws://*:8080">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; font-src https://fonts.gstatic.com; style-src 'self' https://fonts.googleapis.com; manifest-src 'self'; script-src 'self'; img-src 'self' data: https://pedacinho-de-maria.onrender.com; connect-src https://pedacinho-de-maria.onrender.com https://pedacinho-backend-hml.onrender.com wss://pedacinho-backend-hml.onrender.com wss://pedacinho-de-maria.onrender.com http://*:8080 ws://*:8080">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Peça seu prato no Pedacinhos de Maria">
     <title>Pedacinhos de Maria</title>
     <link rel="stylesheet" href="css/reset.css?v=20261213">
@@ -37,10 +37,11 @@
         -->
         <section id="step-menu" class="step">
             <h1 class="step__title">Cardápio de hoje</h1>
-            <p id="menu-loading" class="menu-state">Carregando cardápio...</p>
-            <p id="menu-error" class="menu-state menu-state--error hidden">
-                Não foi possível carregar o cardápio. Verifique sua conexão e recarregue a página.
-            </p>
+            <p id="menu-loading" class="menu-state" role="status" aria-live="polite">Carregando cardápio...</p>
+            <div id="menu-error" class="menu-state menu-state--error hidden" role="alert">
+                <p>Não foi possível carregar o cardápio agora. Verifique sua conexão e tente novamente.</p>
+                <button type="button" id="menu-retry" class="btn btn--primary">Tentar novamente</button>
+            </div>
             <div id="menu-list" class="hidden"></div>
         </section>
 

@@ -139,22 +139,32 @@ async function loadSideDishesIfNeeded() {
     // Reaproveita a mesma Promise se uma chamada já está em andamento, em vez
     // de checar só o resultado final — fecha a janela de corrida do duplo clique.
     sideDishesLoadPromise ??= fetchSideDishes();
-    allSideDishes = await sideDishesLoadPromise;
-    sideDishesLoadPromise = null;
+    try {
+        allSideDishes = await sideDishesLoadPromise;
+    } finally {
+        // Também na falha: sem isso a Promise rejeitada ficava guardada e toda nova tentativa repetia o erro.
+        sideDishesLoadPromise = null;
+    }
 }
 
 async function loadDrinksIfNeeded() {
     if (allDrinks.length > 0) return;
     drinksLoadPromise ??= fetchDrinks();
-    allDrinks = await drinksLoadPromise;
-    drinksLoadPromise = null;
+    try {
+        allDrinks = await drinksLoadPromise;
+    } finally {
+        drinksLoadPromise = null;
+    }
 }
 
 async function loadExtrasIfNeeded() {
     if (allExtras.length > 0) return;
     extrasLoadPromise ??= fetchExtras();
-    allExtras = await extrasLoadPromise;
-    extrasLoadPromise = null;
+    try {
+        allExtras = await extrasLoadPromise;
+    } finally {
+        extrasLoadPromise = null;
+    }
 }
 
 async function handleSideDishStepEnter() {
