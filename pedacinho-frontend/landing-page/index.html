@@ -2,6 +2,11 @@
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
+    <!-- CSP: só scripts do próprio site (os únicos handlers inline, "return false" dos formulários, são liberados por hash), fontes do
+         Google, API e WebSocket do backend. http/ws na porta 8080 é só para desenvolvimento local: numa página https o
+         navegador bloqueia essas conexões como conteúdo misto. Ao mudar scripts, estilos inline ou hosts, atualizar
+         aqui e o teste de CSP da suíte. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; font-src https://fonts.gstatic.com; style-src 'self' https://fonts.googleapis.com 'unsafe-hashes' 'sha256-ceDcQV+OGPu2gd+NwphIdG3fpZV1Ix8aErZdAlbmA+4=' 'sha256-ENpDwYsfgGe0li7KMN6NMMiJCwCbfEZOZo6F8/0htJ0=' 'sha256-P1ASG38FhIkc+rFflc9X5Hrv0tOjUJ6kixa8Inp0bYo='; manifest-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Pedacinhos de Maria - Peça, acompanhe e gerencie em um só lugar</title>
     <meta name="description" content="Pedacinhos de Maria: faça seu pedido online, acompanhe o preparo em tempo real e gerencie a operação da cozinha e da equipe em um único sistema.">

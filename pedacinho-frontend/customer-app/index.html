@@ -2,6 +2,11 @@
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
+    <!-- CSP: só scripts do próprio site (os únicos handlers inline, "return false" dos formulários, são liberados por hash), fontes do
+         Google, API e WebSocket do backend. http/ws na porta 8080 é só para desenvolvimento local: numa página https o
+         navegador bloqueia essas conexões como conteúdo misto. Ao mudar scripts, estilos inline ou hosts, atualizar
+         aqui e o teste de CSP da suíte. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; font-src https://fonts.gstatic.com; style-src 'self' https://fonts.googleapis.com; manifest-src 'self'; script-src 'self'; img-src 'self' data: https://pedacinho-de-maria.onrender.com; connect-src https://pedacinho-de-maria.onrender.com wss://pedacinho-de-maria.onrender.com http://*:8080 ws://*:8080">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1">
     <meta name="description" content="Peça seu prato no Pedacinhos de Maria">
     <title>Pedacinhos de Maria</title>
