@@ -23,11 +23,13 @@ name: Backend Tests (MongoDB descartável)
 # nem rede além do registro do npm, e não publica nada. Cada suíte é um passo próprio: a falha de qualquer uma
 # reprova o job. O "node --test" devolve sucesso quando o padrão de arquivos não encontra nenhum teste, então as
 # quatro suítes de frontend passam por um verificador que também reprova a suíte sem nenhum teste aprovado.
+# Gatilhos: além de master e de pull requests, o push da branch de integração também executa os Quality Gates
+# (o projeto valida essa branch sem abrir pull request). Só testa; nenhum gatilho publica ou faz deploy.
 on:
   workflow_dispatch:
   pull_request:
   push:
-    branches: [master]
+    branches: [master, integration/c2-clean]
 
 permissions:
   contents: read
