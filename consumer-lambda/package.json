@@ -9,7 +9,6 @@
     "test": "jest",
     "lint": "tsc --noEmit"
   },
-  "dependencies": {},
   "devDependencies": {
     "@types/aws-lambda": "^8.10.145",
     "@types/jest": "^29.5.12",
@@ -21,6 +20,11 @@
   "jest": {
     "preset": "ts-jest",
     "testEnvironment": "node",
-    "roots": ["<rootDir>/test"]
+    "roots": [
+      "<rootDir>/test"
+    ]
+  },
+  "dependencies": {
+    "esbuild": "0.28.2"
   }
 }

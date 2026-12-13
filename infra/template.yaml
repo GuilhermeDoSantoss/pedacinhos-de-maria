@@ -60,6 +60,8 @@ Resources:
   WebhookFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      # O sam build instala so as dependencias de producao e procura o esbuild em node_modules/.bin: por isso ele fica
+      # em "dependencies" (versao fixa) no package.json das duas Lambdas. O pacote publicado e so o handler.js gerado.
       BuildMethod: esbuild
       BuildProperties:
         Minify: true
