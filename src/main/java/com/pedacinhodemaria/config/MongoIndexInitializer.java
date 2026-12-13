@@ -105,9 +105,23 @@ public class MongoIndexInitializer implements ApplicationRunner {
                     .on(CREATED_AT_FIELD, org.springframework.data.domain.Sort.Direction.ASC)
                     .expire(expireAfterSeconds));
             log.info("Índice TTL criado em orders.createdAt — retenção de {} dias", orderRetentionDays);
+        } else if (hasExpiration(indexOps, CREATED_AT_FIELD + "_ttl", expireAfterSeconds)) {
+            // Sem collMod quando nada muda: o usuário da aplicação no Atlas não precisa de privilégio de dbAdmin
+            // para subir. collMod só roda quando ORDER_RETENTION_DAYS realmente muda.
+            log.info("Índice TTL de orders.createdAt já com {} dias — nada a alterar", orderRetentionDays);
         } else {
             applyOrderRetention(orderRetentionDays);
         }
+    }
+
+    /** true quando o índice existe e já expira exatamente nesse prazo (prazo desconhecido conta como diferente). */
+    static boolean hasExpiration(IndexOperations indexOps, String indexName, long expireAfterSeconds) {
+        return indexOps.getIndexInfo().stream()
+                .filter(info -> indexName.equals(info.getName()))
+                .findFirst()
+                .flatMap(info -> info.getExpireAfter())
+                .map(current -> current.getSeconds() == expireAfterSeconds)
+                .orElse(false);
     }
 
     /**
@@ -139,7 +153,7 @@ public class MongoIndexInitializer implements ApplicationRunner {
                     .named(READY_NOTIFICATIONS_TTL_INDEX)
                     .on(CLAIMED_AT_FIELD, org.springframework.data.domain.Sort.Direction.ASC)
                     .expire(expireAfterSeconds));
-        } else {
+        } else if (!hasExpiration(indexOps, READY_NOTIFICATIONS_TTL_INDEX, expireAfterSeconds)) {
             mongoTemplate.getDb().runCommand(new Document("collMod", ReadyNotification.COLLECTION)
                     .append("index", new Document("keyPattern", new Document(CLAIMED_AT_FIELD, 1))
                             .append("expireAfterSeconds", expireAfterSeconds)));
