@@ -90,3 +90,24 @@ jobs:
           path: target/surefire-reports
           retention-days: 7
           if-no-files-found: warn
+
+  # Hotfix do incidente de 13/12/2026: imports dos quatro frontends, leitura do catálogo com tempo limite e novas
+  # tentativas limitadas no Customer App, e a decisão de horário do keep-alive. Só Node, sem dependências nem rede.
+  frontend-hotfix:
+    name: frontends-e-keep-alive
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Testes dos frontends (imports, timeout e novas tentativas)
+        run: node --test "pedacinho-frontend/tests/*.test.mjs" "pedacinho-frontend/customer-app/test/*.test.mjs"
+      - name: Testes da janela do keep-alive
+        run: bash scripts/keep-alive-window-selftest.sh
+

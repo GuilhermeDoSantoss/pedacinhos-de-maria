@@ -1,39 +1,57 @@
 import { CONFIG } from '../config.js';
 
 /**
- * Busca o cardápio do dia. Nunca hardcoded no frontend — cardápio vazio ou
- * erro de rede são estados que a UI precisa tratar explicitamente (ver
- * menuRenderer.js), nunca assumidos como "não deveria acontecer".
+ * Tempo máximo de UMA tentativa de leitura do catálogo. O backend no Render gratuito dorme sem tráfego e a primeira
+ * requisição pode ficar presa sem resposta enquanto ele acorda: sem limite, o fetch nunca termina e a tela fica em
+ * "Carregando..." para sempre. Abortada, a tentativa vira um erro que a tela trata (nova tentativa ou mensagem).
  */
-export async function fetchMenu() {
-    const response = await fetch(`${CONFIG.API_BASE_URL}/menu`);
+export const CATALOG_TIMEOUT_MS = 20_000;
+
+/** Erro de leitura do catálogo; `retryable` indica falha transitória (tempo esgotado, rede, 502/503/504). */
+export class CatalogRequestError extends Error {
+    constructor(message, { retryable, status } = {}) {
+        super(message);
+        this.name = 'CatalogRequestError';
+        this.retryable = Boolean(retryable);
+        this.status = status;
+    }
+}
+
+const TRANSIENT_STATUS = new Set([502, 503, 504]);
+
+export async function fetchCatalogJson(path, label, { timeoutMs = CATALOG_TIMEOUT_MS, fetchImpl = fetch } = {}) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let response;
+    try {
+        response = await fetchImpl(`${CONFIG.API_BASE_URL}${path}`, { signal: controller.signal });
+    } catch (err) {
+        const timedOut = err?.name === 'AbortError';
+        throw new CatalogRequestError(
+            timedOut ? `Tempo esgotado ao carregar ${label}` : `Falha de conexão ao carregar ${label}`,
+            { retryable: true });
+    } finally {
+        clearTimeout(timer);
+    }
     if (!response.ok) {
-        throw new Error(`Falha ao carregar cardápio (status ${response.status})`);
+        throw new CatalogRequestError(`Falha ao carregar ${label} (status ${response.status})`,
+            { retryable: TRANSIENT_STATUS.has(response.status), status: response.status });
     }
     return response.json();
 }
 
-/** Mesmo padrão de fetchMenu — endpoint público, sem cache local, sem hardcode. */
-export async function fetchSideDishes() {
-    const response = await fetch(`${CONFIG.API_BASE_URL}/side-dishes`);
-    if (!response.ok) {
-        throw new Error(`Falha ao carregar acompanhamentos (status ${response.status})`);
-    }
-    return response.json();
+export function fetchMenu(options) {
+    return fetchCatalogJson('/menu', 'cardápio', options);
 }
 
-export async function fetchDrinks() {
-    const response = await fetch(`${CONFIG.API_BASE_URL}/drinks`);
-    if (!response.ok) {
-        throw new Error(`Falha ao carregar bebidas (status ${response.status})`);
-    }
-    return response.json();
+export function fetchSideDishes(options) {
+    return fetchCatalogJson('/side-dishes', 'acompanhamentos', options);
 }
 
-export async function fetchExtras() {
-    const response = await fetch(`${CONFIG.API_BASE_URL}/extras`);
-    if (!response.ok) {
-        throw new Error(`Falha ao carregar extras (status ${response.status})`);
-    }
-    return response.json();
+export function fetchDrinks(options) {
+    return fetchCatalogJson('/drinks', 'bebidas', options);
+}
+
+export function fetchExtras(options) {
+    return fetchCatalogJson('/extras', 'extras', options);
 }
