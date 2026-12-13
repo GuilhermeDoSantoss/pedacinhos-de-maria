@@ -121,4 +121,22 @@ class DeploymentConfigurationTest {
         assertThat(renderEnvVars()).extracting(entry -> (String) entry.get("key"))
                 .doesNotContainAnyElementsOf(NEVER_VERSIONED);
     }
+
+    /**
+     * A documentação OpenAPI descreve todas as rotas, inclusive /internal/payments e /api/v1/admin. Em produção ela
+     * não é publicada: o perfil prod desliga o springdoc (a rota passa a não existir), e dev continua com ela.
+     */
+    @Test
+    void theProductionProfileDoesNotPublishTheApiDocumentation() throws IOException {
+        MutablePropertySources sources = new MutablePropertySources();
+        for (PropertySource<?> source : new YamlPropertySourceLoader()
+                .load("application-prod.yml", new ClassPathResource("application-prod.yml"))) {
+            sources.addLast(source);
+        }
+        PropertySourcesPropertyResolver prod = new PropertySourcesPropertyResolver(sources);
+
+        assertThat(prod.getProperty("springdoc.api-docs.enabled", Boolean.class)).isFalse();
+        assertThat(prod.getProperty("springdoc.swagger-ui.enabled", Boolean.class)).isFalse();
+        assertThat(versionedApplicationYml().getProperty("springdoc.api-docs.enabled")).isNull();
+    }
 }

@@ -12,3 +12,10 @@ logging:
   level:
     com.pedacinhodemaria: INFO
     org.springframework.web.socket: WARN
+# A documentação OpenAPI lista todas as rotas (inclusive as internas e as administrativas). Em produção ela não é
+# publicada; no perfil dev continua disponível em /swagger-ui.
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
