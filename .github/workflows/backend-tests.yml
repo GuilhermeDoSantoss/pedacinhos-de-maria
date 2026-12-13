@@ -19,8 +19,10 @@ name: Backend Tests (MongoDB descartável)
 # sem provedor de pagamento, e endpoints públicos são consultados em 127.0.0.1.
 #
 # Terceiro job, "frontends-e-lambdas": as suítes JavaScript e TypeScript que já existem no repositório (Customer App,
-# Kitchen Dashboard, webhook-lambda e consumer-lambda). Só testa: não usa MongoDB, segredos, AWS nem rede além do
-# registro do npm, e não publica nada.
+# Kitchen Dashboard, Admin, Landing Page, webhook-lambda e consumer-lambda). Só testa: não usa MongoDB, segredos, AWS
+# nem rede além do registro do npm, e não publica nada. Cada suíte é um passo próprio: a falha de qualquer uma
+# reprova o job. O "node --test" devolve sucesso quando o padrão de arquivos não encontra nenhum teste, então as
+# quatro suítes de frontend passam por um verificador que também reprova a suíte sem nenhum teste aprovado.
 on:
   workflow_dispatch:
   pull_request:
@@ -195,16 +197,56 @@ jobs:
         with:
           node-version: "22"
 
+      # "node --test" termina com sucesso (0 testes) quando o padrão de arquivos não encontra nada. Este script roda a
+      # suíte sem pipe, mostra a saída completa, devolve o código de saída real do comando e, se ele for 0, ainda exige
+      # pelo menos um teste aprovado no resumo do Node ("ℹ pass N" ou "# pass N"). Não há contagem fixa por suíte.
+      - name: Preparar verificador de suíte vazia
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/run-suite.sh" <<'SCRIPT'
+          set -uo pipefail
+          name="$1"
+          shift
+          log="$RUNNER_TEMP/suite-$name.log"
+          status=0
+          "$@" > "$log" 2>&1 || status=$?
+          cat "$log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::$name: a suíte falhou (código de saída $status)"
+            exit "$status"
+          fi
+          passed="$(sed -n -E 's/^[^ ]+ pass ([0-9]+)$/\1/p' "$log" | tail -n 1)"
+          if [ -z "$passed" ] || [ "$passed" -lt 1 ]; then
+            echo "::error::$name: nenhum teste aprovado foi encontrado na saída (suíte vazia?)"
+            exit 1
+          fi
+          echo "OK  $name: $passed testes aprovados" >> "$GITHUB_STEP_SUMMARY"
+          echo "OK  $name: $passed testes aprovados"
+          SCRIPT
+
       - name: Customer App (testes)
         working-directory: pedacinho-frontend/customer-app
+        shell: bash
         run: |
           npm ci
-          npm test
+          bash "$RUNNER_TEMP/run-suite.sh" customer-app npm test
 
       # O Kitchen Dashboard não tem dependências: os testes usam só o Node.
       - name: Kitchen Dashboard (testes)
         working-directory: pedacinho-frontend
-        run: npm run test:kitchen
+        shell: bash
+        run: bash "$RUNNER_TEMP/run-suite.sh" kitchen-dashboard npm run test:kitchen
+
+      # Admin e Landing Page também não têm dependências (mesmo package.json do Kitchen, só o Node).
+      - name: Admin (testes)
+        working-directory: pedacinho-frontend
+        shell: bash
+        run: bash "$RUNNER_TEMP/run-suite.sh" admin npm run test:admin
+
+      - name: Landing Page (testes)
+        working-directory: pedacinho-frontend
+        shell: bash
+        run: bash "$RUNNER_TEMP/run-suite.sh" landing-page npm run test:landing
 
       - name: Webhook Lambda (testes, lint e build)
         working-directory: webhook-lambda
