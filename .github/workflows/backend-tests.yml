@@ -110,7 +110,9 @@ jobs:
 
       # Smoke HTTP REAL: empacota o backend, sobe o jar contra o MongoDB descartável deste job e consulta endpoints
       # públicos. As variáveis existem só no processo do backend: banco em 127.0.0.1 (pt_test_*), dois segredos
-      # aleatórios gerados aqui e nunca impressos, perfil dev e NENHUM provedor de pagamento. Nada externo é chamado.
+      # aleatórios gerados aqui e nunca impressos e NENHUM provedor de pagamento. Nada externo é chamado.
+      # O processo sobe nas MESMAS condições do serviço no Render (perfil prod e a variável RENDER presente), que são
+      # as que recusam o gateway simulado: um padrão de configuração que impeça o deploy falha aqui primeiro.
       # Só conta como pronto quando a API responde 200 (antes do aquecimento ela responde 503 de propósito).
       - name: Smoke HTTP com MongoDB descartável
         if: matrix.suite == 'suite-completa'
@@ -124,7 +126,7 @@ jobs:
 
           env -u PAYMENT_PROVIDER -u APP_PAYMENT_PROVIDER -u APP_PAYMENT_ONLINE_CREATION_ENABLED \
               -u APP_PAYMENT_SIMULATION_ALLOWED -u APP_OPENPIX_APP_ID -u APP_OPENPIX_BASE_URL \
-              SPRING_PROFILES_ACTIVE=dev PORT=18080 \
+              SPRING_PROFILES_ACTIVE=prod RENDER=true PORT=18080 \
               MONGODB_URI=mongodb://127.0.0.1:27017/pt_test_http_smoke \
               JWT_SECRET="$(openssl rand -hex 48)" \
               PAYMENT_EVENTS_HMAC_SECRET="$(openssl rand -hex 48)" \
@@ -163,6 +165,7 @@ jobs:
 
           grep -q 'PAYMENT_PROVIDER_SELECTION provider=NONE creationAuthorized=false' "$log" \
             || fail "o log não registra a seleção sem provedor"
+          grep -q 'profile is active: "prod"' "$log" || fail "o backend não subiu com o perfil prod"
           grep -q 'STARTUP_MONGO_INDEXES' "$log" || fail "o log não registra a criação dos índices no MongoDB"
           if grep -q 'APPLICATION FAILED TO START' "$log"; then fail "erro de inicialização no log"; fi
           kill -0 "$pid" 2>/dev/null || fail "o backend não permaneceu em execução durante o smoke"
