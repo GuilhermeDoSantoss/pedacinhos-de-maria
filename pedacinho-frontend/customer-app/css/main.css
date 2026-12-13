@@ -1234,3 +1234,10 @@ body {
 @media (min-width: 1024px) {
     .meal-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+/* Sair do PIX para fazer outro pedido: ação secundária, abaixo da principal. */
+.pix__leave {
+    display: block;
+    width: 100%;
+    margin-top: var(--space-md);
+}

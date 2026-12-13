@@ -11,6 +11,8 @@ let pollTimer = null;
 let countdownTimer = null;
 // Muda a cada troca de tela: a resposta de uma consulta iniciada antes da troca é descartada.
 let screen = 0;
+// Saída do PIX para fazer outro pedido: quem monta a tela decide se ela existe; sem `leave`, não é oferecida.
+let exit = { leave: null, order: null, onPaid: null };
 
 /**
  * Tela de pagamento PIX do pedido online: mostra o PIX Copia e Cola na própria página, a contagem do prazo e
@@ -18,14 +20,20 @@ let screen = 0;
  * checkout. Só o backend decide que o pagamento foi feito: copiar o código ou o cronômetro zerar não confirmam
  * nem encerram nada. `onPaid` roda quando o backend informa o pagamento confirmado.
  */
-export function startPixPayment(container, order, onPaid) {
+export function startPixPayment(container, order, onPaid, onLeave) {
+    exit = { leave: onLeave ?? null, order, onPaid };
     // Lembra o pedido antes de pedir a cobrança: se a página for recarregada, o cliente o reencontra.
     savePendingCheckout(order.orderCode);
     requestCharge(container, order, onPaid);
 }
 
 /** Página recarregada ou reaberta: só CONSULTA a cobrança existente, nunca cria outra sozinho. */
-export async function resumePixPayment(container, order, onPaid) {
+export function resumePixPayment(container, order, onPaid, onLeave) {
+    exit = { leave: onLeave ?? null, order, onPaid };
+    return resume(container, order, onPaid);
+}
+
+async function resume(container, order, onPaid) {
     const current = newScreen();
     renderMessage(container, 'Consultando o seu pagamento...');
     try {
@@ -40,7 +48,7 @@ export async function resumePixPayment(container, order, onPaid) {
         }
         console.warn('Falha ao consultar o pagamento');
         renderRetry(container, 'Não conseguimos consultar o seu pagamento agora.', 'Tentar de novo',
-            () => resumePixPayment(container, order, onPaid));
+            () => resume(container, order, onPaid));
     }
 }
 
@@ -86,7 +94,7 @@ async function recoverAfterTimeout(container, order, onPaid) {
     } catch {
         if (current !== screen) return;
         console.warn('Geração do PIX sem confirmação');
-        renderRetry(container, UNCONFIRMED_MESSAGE, 'Consultar novamente', () => resumePixPayment(container, order, onPaid));
+        renderRetry(container, UNCONFIRMED_MESSAGE, 'Consultar novamente', () => resume(container, order, onPaid));
     }
 }
 
@@ -110,10 +118,10 @@ function handlePayment(container, order, payment, onPaid) {
     } else if (payment?.status === 'CREATED') {
         // A reserva existe, mas a cobrança ainda não ficou pronta no backend: nada a pagar e nada a criar aqui.
         renderRetry(container, 'Ainda estamos preparando o seu PIX. Consulte novamente em instantes.',
-            'Consultar de novo', () => resumePixPayment(container, order, onPaid));
+            'Consultar de novo', () => resume(container, order, onPaid));
     } else {
         // Sem um código válido não há o que pagar aqui: nenhum código vazio e nenhuma alternativa externa.
-        renderRetry(container, UNAVAILABLE_MESSAGE, 'Consultar de novo', () => resumePixPayment(container, order, onPaid));
+        renderRetry(container, UNAVAILABLE_MESSAGE, 'Consultar de novo', () => resume(container, order, onPaid));
     }
 }
 
@@ -165,6 +173,7 @@ function renderCharge(container, order, payment, onPaid) {
         countdown,
         status,
         createElement('p', { className: 'step__subtitle' }, ['Quando o pagamento for confirmado, seu pedido segue para a cozinha.']),
+        ...leaveOption(container),
     );
     startCountdown(countdown, payment, () => renderExpired(container, order, onPaid));
 }
@@ -210,6 +219,50 @@ function renderRetry(container, text, buttonLabel, onRetry) {
     container.append(
         createElement('h2', { className: 'step__title' }, [text]),
         createElement('button', { className: 'btn btn--primary pix__copy', type: 'button', onClick }, [buttonLabel]),
+        ...leaveOption(container),
+    );
+}
+
+/** Botão para sair do PIX e fazer outro pedido; só existe quando a tela foi montada com uma saída. */
+function leaveOption(container) {
+    if (!exit.leave) return [];
+    return [createElement('button', {
+        className: 'btn btn--secondary pix__leave',
+        type: 'button',
+        onClick: () => confirmLeave(container),
+    }, ['Fazer outro pedido'])];
+}
+
+/**
+ * Sair não cancela nem cria cobrança: só deixa de acompanhar este pedido neste aparelho. Por isso o primeiro toque
+ * apenas pergunta, e quem já pagou é orientado a voltar, para ver a confirmação.
+ */
+function confirmLeave(container) {
+    const { leave, order, onPaid } = exit;
+    newScreen();
+    let used = false;
+    const once = (action) => () => {
+        if (used) return;
+        used = true;
+        action();
+    };
+    container.innerHTML = '';
+    container.append(
+        createElement('h2', { className: 'step__title' }, ['Sair deste pagamento?']),
+        createElement('p', { className: 'step__subtitle' }, [
+            `O pedido ${order.orderCode} só vai para a cozinha depois do pagamento. `
+            + 'Se você já pagou, volte ao pagamento para ver a confirmação.',
+        ]),
+        createElement('button', {
+            className: 'btn btn--primary pix__copy',
+            type: 'button',
+            onClick: once(() => resume(container, order, onPaid)),
+        }, ['Voltar ao pagamento']),
+        createElement('button', {
+            className: 'btn btn--secondary pix__leave',
+            type: 'button',
+            onClick: once(() => { newScreen(); leave(); }),
+        }, ['Sair e fazer outro pedido']),
     );
 }
 

@@ -56,15 +56,15 @@ export async function fetchPaymentAvailability() {
     }
 }
 
-export async function createOrder(payload) {
-    const response = await fetch(`${CONFIG.API_BASE_URL}/orders`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-    });
-    return parseOrThrow(response);
+/**
+ * Envia o pedido, com tempo limite. `idempotencyKey` identifica a tentativa: repetir o envio com a mesma chave
+ * (novo toque depois de uma falha ou do tempo esgotado) devolve o mesmo pedido, nunca cria outro.
+ */
+export function createOrder(payload, idempotencyKey) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+    return requestWithTimeout('/orders', 'POST', CREATE_ORDER_TIMEOUT_MS, { headers, body: JSON.stringify(payload) });
 }
-
 
 /**
  * A requisição não respondeu dentro do limite. NÃO diz nada sobre o pedido nem sobre o pagamento: a cobrança pode
@@ -84,13 +84,15 @@ const CREATE_PAYMENT_TIMEOUT_MS = 30_000;
 const FETCH_PAYMENT_TIMEOUT_MS = 20_000;
 // Ler o pedido é só uma leitura no banco, sem chamada ao provedor: 15 s já é folga larga para rede móvel.
 const FETCH_ORDER_TIMEOUT_MS = 15_000;
+// Criar o pedido é uma gravação no banco. No limite o cliente pode tocar de novo: a chave da tentativa evita o pedido em dobro.
+const CREATE_ORDER_TIMEOUT_MS = 30_000;
 
 /**
  * Chamada com tempo limite, incluindo a leitura do corpo. No limite, cancela a requisição e rejeita
  * com RequestTimeoutError; falha de rede e resposta HTTP de erro continuam chegando como antes. O timer é sempre
  * liberado, e a resposta que chegar depois do limite é descartada.
  */
-async function requestWithTimeout(path, method, timeoutMs) {
+async function requestWithTimeout(path, method, timeoutMs, init = {}) {
     const controller = new AbortController();
     let timer;
     const timeout = new Promise((_, reject) => {
@@ -100,6 +102,7 @@ async function requestWithTimeout(path, method, timeoutMs) {
         }, timeoutMs);
     });
     const call = fetch(`${CONFIG.API_BASE_URL}${path}`, {
+        ...init,
         method,
         signal: controller.signal,
     }).then(parseOrThrow);

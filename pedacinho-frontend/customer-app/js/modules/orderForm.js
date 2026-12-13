@@ -8,6 +8,7 @@ import { startPixPayment, resumePixPayment } from '../components/pixPayment.js';
 import { createOnlinePaymentOption } from './onlinePaymentOption.js';
 import { createAvailabilityChecker } from '../utils/paymentAvailability.js';
 import { loadPendingCheckout, clearPendingCheckout } from '../utils/pendingCheckout.js';
+import { attemptKeyFor, clearAttempt } from '../utils/orderAttempt.js';
 import { whatsappConsentFields } from '../utils/whatsappConsent.js';
 
 /**
@@ -437,7 +438,7 @@ async function handleSubmit() {
             return;
         }
 
-        const order = await createOrder({
+        const payload = {
             customerName: draft.customerName,
             mealId: draft.meal.id,
             sideDishId: draft.meal?.requiresSideDish ? draft.sideDish?.id ?? null : null,
@@ -451,11 +452,14 @@ async function handleSubmit() {
             paymentMethod: draft.paymentMethod,
             paymentMode: draft.paymentMode,
             observation: draft.observation || null,
-        });
+        };
+        // A mesma tentativa leva a mesma chave: tocar de novo depois de uma falha não cria um segundo pedido.
+        const order = await createOrder(payload, attemptKeyFor(payload));
+        clearAttempt();
 
         if (order.status === 'PENDING_PAYMENT') {
             goToStep('pix');
-            startPixPayment(qs('#step-pix'), order, () => showConfirmationAfterPayment(order));
+            startPixPayment(qs('#step-pix'), order, () => showConfirmationAfterPayment(order), leavePendingCheckout);
         } else {
             showConfirmation(order);
         }
@@ -492,12 +496,21 @@ export async function resumePendingCheckout() {
 
     if (order.status === 'PENDING_PAYMENT') {
         goToStep('pix');
-        resumePixPayment(qs('#step-pix'), order, () => showConfirmationAfterPayment(order));
+        resumePixPayment(qs('#step-pix'), order, () => showConfirmationAfterPayment(order), leavePendingCheckout);
     } else if (RELEASED_ORDER_STATUSES.has(order.status)) {
         showConfirmation(order);
     } else {
         forgetPendingCheckout();
     }
+}
+
+/**
+ * O cliente decidiu sair do PIX e fazer outro pedido. Nada é cancelado nem criado: o aparelho só deixa de lembrar
+ * o pedido (que segue no backend e expira sozinho se não for pago) e a página recomeça do cardápio.
+ */
+function leavePendingCheckout() {
+    clearPendingCheckout();
+    window.location.reload();
 }
 
 /** O pedido lembrado não existe mais ou já terminou: apaga a lembrança e, se o aviso de falha estava aberto, volta ao cardápio. */
@@ -518,8 +531,31 @@ function showResumeFailed() {
     box.append(
         createElement('h2', { className: 'step__title' }, ['Não conseguimos recuperar o seu pedido agora.']),
         createElement('button', { className: 'btn btn--primary pix__copy', type: 'button', onClick: retry }, ['Tentar de novo']),
+        createElement('button', { className: 'btn btn--secondary pix__leave', type: 'button', onClick: () => confirmLeaveUnrecovered(box) },
+            ['Fazer outro pedido']),
     );
     goToStep('pix');
+}
+
+/** Mesma pergunta da tela do PIX, para o pedido lembrado que não pôde ser consultado. */
+function confirmLeaveUnrecovered(box) {
+    let used = false;
+    const once = (action) => () => {
+        if (used) return;
+        used = true;
+        action();
+    };
+    box.innerHTML = '';
+    box.append(
+        createElement('h2', { className: 'step__title' }, ['Sair deste pagamento?']),
+        createElement('p', { className: 'step__subtitle' }, [
+            'Seu pedido anterior só vai para a cozinha depois do pagamento. Se você já pagou, tente recuperar o pedido.',
+        ]),
+        createElement('button', { className: 'btn btn--primary pix__copy', type: 'button', onClick: once(() => resumePendingCheckout()) },
+            ['Voltar ao pagamento']),
+        createElement('button', { className: 'btn btn--secondary pix__leave', type: 'button', onClick: once(leavePendingCheckout) },
+            ['Sair e fazer outro pedido']),
+    );
 }
 
 function showConfirmation(order) {
