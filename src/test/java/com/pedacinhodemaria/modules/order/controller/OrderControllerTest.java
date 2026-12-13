@@ -397,4 +397,33 @@ class OrderControllerTest {
             org.assertj.core.api.Assertions.assertThat(status).isNotIn(401, 403, 204);
         }
     }
+
+    @Test
+    void theIdempotencyKeyHeaderIsForwardedToTheUseCase() throws Exception {
+        when(createOrderUseCase.execute(any(), org.mockito.ArgumentMatchers.eq("5f0c2a52-9a41-4c6e-8f2b-3d1e7a9b0c11")))
+                .thenReturn(sampleResponse());
+
+        mockMvc.perform(post("/api/v1/orders").contentType("application/json")
+                        .header("Idempotency-Key", "5f0c2a52-9a41-4c6e-8f2b-3d1e7a9b0c11")
+                        .content(CONSENT_ORDER_JSON + "}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.orderCode").value("PM-ABCDE"));
+
+        verify(createOrderUseCase, org.mockito.Mockito.never()).execute(any());
+    }
+
+    @Test
+    void aMalformedIdempotencyKeyAnswers400AndARepeatedKeyWithAnotherOrderAnswers409() throws Exception {
+        when(createOrderUseCase.execute(any(), org.mockito.ArgumentMatchers.eq("curta")))
+                .thenThrow(com.pedacinhodemaria.shared.exception.OrderIdempotencyException.malformedKey());
+        when(createOrderUseCase.execute(any(), org.mockito.ArgumentMatchers.eq("chave-ja-usada-0123456789")))
+                .thenThrow(com.pedacinhodemaria.shared.exception.OrderIdempotencyException.keyReusedWithAnotherOrder());
+
+        mockMvc.perform(post("/api/v1/orders").contentType("application/json").header("Idempotency-Key", "curta")
+                        .content(CONSENT_ORDER_JSON + "}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/orders").contentType("application/json")
+                        .header("Idempotency-Key", "chave-ja-usada-0123456789").content(CONSENT_ORDER_JSON + "}"))
+                .andExpect(status().isConflict());
+    }
 }

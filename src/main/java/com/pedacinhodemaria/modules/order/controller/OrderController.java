@@ -42,8 +42,13 @@ public class OrderController {
 
     @PostMapping
     @Operation(summary = "Cria um pedido e notifica a cozinha em tempo real")
-    public ResponseEntity<OrderResponse> createOrder(@Valid @RequestBody CreateOrderRequest request) {
-        OrderResponse response = createOrderUseCase.execute(request);
+    public ResponseEntity<OrderResponse> createOrder(
+            @Valid @RequestBody CreateOrderRequest request,
+            @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey) {
+        // Com a chave, repetir a mesma tentativa (novo clique, nova tentativa após timeout) devolve o MESMO pedido.
+        OrderResponse response = idempotencyKey == null
+                ? createOrderUseCase.execute(request)
+                : createOrderUseCase.execute(request, idempotencyKey);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 

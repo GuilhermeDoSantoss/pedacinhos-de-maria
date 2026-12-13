@@ -41,6 +41,7 @@ public class MongoIndexInitializer implements ApplicationRunner {
     private static final String CREATED_AT_FIELD = "createdAt";
 
     // Confirmado em User.java: @Document(collection = "users").
+    static final String ORDER_IDEMPOTENCY_INDEX = "idempotency_key_unique";
     private static final String USERS_COLLECTION = "users";
     private static final String EMAIL_FIELD = "email";
 
@@ -74,6 +75,7 @@ public class MongoIndexInitializer implements ApplicationRunner {
         ensureOrderTtlIndex();
         ensureReadyNotificationRetention(orderRetentionDays);
         ensureOrderCodeUniqueIndex();
+        ensureOrderIdempotencyKeyUniqueIndex();
         ensureMealDisplayOrderIndex();
         ensureSideDishDisplayOrderIndex();
         ensureExtraDisplayOrderIndex();
@@ -185,6 +187,16 @@ public class MongoIndexInitializer implements ApplicationRunner {
     private void ensureOrderCodeUniqueIndex() {
         mongoTemplate.indexOps(ORDERS_COLLECTION).ensureIndex(
                 new Index().named("order_code_unique").on("order_code", org.springframework.data.domain.Sort.Direction.ASC).unique());
+    }
+
+    /**
+     * Uma chave de idempotência identifica no máximo um pedido. Esparso: pedidos sem a chave (os antigos e os
+     * criados sem o cabeçalho Idempotency-Key) não entram no índice e continuam sem restrição entre si.
+     */
+    void ensureOrderIdempotencyKeyUniqueIndex() {
+        mongoTemplate.indexOps(ORDERS_COLLECTION).ensureIndex(
+                new Index().named(ORDER_IDEMPOTENCY_INDEX)
+                        .on("idempotency_key", org.springframework.data.domain.Sort.Direction.ASC).unique().sparse());
     }
 
     private void ensureMealDisplayOrderIndex() {
