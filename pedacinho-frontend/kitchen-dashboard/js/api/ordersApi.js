@@ -69,7 +69,7 @@ export function fetchActiveOrders() {
  */
 export function updateOrderStatus(orderCode, newStatus) {
     return withTimeout(REQUEST_TIMEOUTS_MS.updateStatus, async (signal) => {
-        const response = await fetch(`${CONFIG.API_BASE_URL}/kitchen/orders/${orderCode}/status`, {
+        const response = await fetch(`${CONFIG.API_BASE_URL}/kitchen/orders/${encodeURIComponent(orderCode)}/status`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json', ...authHeader() },
             body: JSON.stringify({ newStatus }),

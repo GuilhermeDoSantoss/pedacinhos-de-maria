@@ -4,9 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Pedacinhos de Maria - Cozinha</title>
-    <link rel="stylesheet" href="css/variables.css?v=20261212">
-    <link rel="stylesheet" href="css/dashboard.css?v=20261212">
-    <link rel="stylesheet" href="css/auth.css?v=20261212">
+    <link rel="stylesheet" href="css/variables.css?v=20261213">
+    <link rel="stylesheet" href="css/dashboard.css?v=20261213">
+    <link rel="stylesheet" href="css/auth.css?v=20261213">
 </head>
 <body>
 <!-- NOVO (Fase 2B): tela de autenticação. Visível por padrão — só é
@@ -92,7 +92,7 @@
         <h1 class="board__title">Pedacinhos de Maria - Cozinha</h1>
         <!-- C2-E3c: recusa de avisos por WhatsApp para pedidos que não estão no quadro (entregues em outro turno,
              cancelados). Mesmo fluxo do botão do ticket: confirmação explícita, sem reativação pelo painel. -->
-        <form id="optout-form" class="optout-form" novalidate>
+        <form id="optout-form" class="optout-form" method="post" onsubmit="return false" novalidate>
             <label for="optout-code" class="optout-form__label">Registrar recusa por código do pedido</label>
             <div class="optout-form__row">
                 <input id="optout-code" name="orderCode" type="text" class="optout-form__input"
@@ -128,8 +128,8 @@
     </div>
 </div>
 
-<script type="module" src="js/dashboard.js?v=20261212"></script>
+<script type="module" src="js/dashboard.js?v=20261213"></script>
 <!-- V1: só apresentação (entrada de pedidos, contadores, retorno de toque). O painel funciona inteiro sem este arquivo. -->
-<script type="module" src="js/ui/motion.js?v=20261212"></script>
+<script type="module" src="js/ui/motion.js?v=20261213"></script>
 </body>
 </html>

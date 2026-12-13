@@ -556,3 +556,17 @@ test('resposta atrasada de uma sessão encerrada não derruba a sessão nova nem
     assert.equal(visible('#panel-error'), false);
     assert.equal(env.requests.length, requestsBefore);
 });
+
+test('sessão recusada (401 ou 403): a lista de funcionários sai da tela junto com o painel', async () => {
+    for (const status of [401, 403]) {
+        await loadPage();
+        assert.ok(cards().length > 0, 'a lista estava carregada');
+        env.routes[APPROVE] = () => json(status, null);
+
+        button('approve').click();
+        await settle();
+
+        assert.equal(visible('#login-gate'), true);
+        assert.equal(cards().length, 0, 'nomes e e-mails não ficam no DOM depois que a sessão acaba');
+    }
+});

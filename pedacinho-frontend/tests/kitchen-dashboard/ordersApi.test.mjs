@@ -227,3 +227,11 @@ test('revokeWhatsAppConsent: não escreve no console (JWT e código nunca vão p
     }
     assert.deepEqual(written, []);
 });
+
+test('updateOrderStatus também codifica o código do pedido na URL', async () => {
+    const requests = mockFetch(() => okResponse({ orderCode: 'PM 1/x', status: 'PREPARING' }));
+
+    await updateOrderStatus('PM 1/x?y', 'PREPARING');
+
+    assert.equal(requests[0].url, `${BASE}/kitchen/orders/PM%201%2Fx%3Fy/status`);
+});

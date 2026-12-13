@@ -375,3 +375,11 @@ test('17. logout e nova autenticação: a página recarregada volta desabilitada
     assert.equal(listeners('#login-form', 'submit'), 1);
     assert.equal(visible('#shift-gate'), true);
 });
+
+test('index.html: o formulário de recusa por código também não faz envio nativo (nada vai para a URL)', async () => {
+    const html = await readFile(new URL('../../kitchen-dashboard/index.html', import.meta.url), 'utf-8');
+    const open = html.slice(html.indexOf('<form id="optout-form"')).match(/^<form[^>]*>/)[0];
+    assert.match(open, /method="post"/);
+    assert.match(open, /onsubmit="return false"/);
+    assert.doesNotMatch(open, /action=/);
+});

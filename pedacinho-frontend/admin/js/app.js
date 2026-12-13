@@ -45,6 +45,8 @@ function enterPanel() {
 
 function handleAuthError(status) {
     clearSession();
+    // Sessão recusada: nomes e e-mails dos funcionários não ficam no DOM atrás da tela de login.
+    qs('#users-list').innerHTML = '';
 
     if (status === 403) {
         showLoginGate('Esta conta não possui permissão de administrador (ROLE_OWNER).');
