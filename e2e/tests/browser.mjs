@@ -56,6 +56,32 @@ async function kitchenLogin(page) {
     await page.waitForSelector('#board', { state: 'visible' });
 }
 
+/** Violações críticas ou sérias do axe-core na tela ATUAL (o axe é injetado pelo Playwright, fora da CSP da página). */
+async function severeA11y(page) {
+    await page.waitForTimeout(300);
+    await page.evaluate(AXE_SOURCE);
+    const result = await page.evaluate(async () => window.axe.run(document, { resultTypes: ['violations'] }));
+    return result.violations.filter((v) => ['critical', 'serious'].includes(v.impact))
+        .map((v) => `${v.impact} ${v.id}: ${v.nodes.slice(0, 2).map((n) => n.target.join(' ')).join(' | ')}`);
+}
+
+/** Foca o controle e aciona pelo teclado; exige que ele seja focável e mostre indicador de foco (nele ou no rótulo). */
+async function keyboardActivate(page, selector, key) {
+    const target = page.locator(selector).first();
+    await target.focus();
+    const state = await target.evaluate((el) => {
+        const visible = (node) => {
+            if (!node) return false;
+            const style = getComputedStyle(node);
+            return (style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0) || style.boxShadow !== 'none';
+        };
+        return { focused: document.activeElement === el, indicator: visible(el) || visible(el.closest('label')) };
+    });
+    assert.ok(state.focused, `${selector} não recebe foco pelo teclado`);
+    assert.ok(state.indicator, `${selector} sem indicador de foco visível`);
+    await page.keyboard.press(key);
+}
+
 /** Escolhe uma opção como a pessoa faz: tocando no rótulo (o rádio fica visualmente oculto atrás do cartão). */
 async function choose(page, name, value) {
     await page.locator(`label:has(input[name="${name}"][value="${value}"])`).click();
@@ -127,7 +153,7 @@ export function registerBrowser(ctx) {
                 const payment = await ctx.db.collection('payments').findOne({ order_code: orders[0].order_code });
                 assert.equal(copyPaste, ctx.openpix.chargeFor(payment.payment_id).brCode);
                 assert.deepEqual(issues.csp, []);
-                ctx.browserOrder = { page, context, code: orders[0].order_code, paymentId: payment.payment_id, name };
+                ctx.browserOrder = { page, context, code: orders[0].order_code, paymentId: payment.payment_id, name, issues };
             } catch (err) {
                 await shot(page, 'cliente-fluxo');
                 throw err;
@@ -157,6 +183,8 @@ export function registerBrowser(ctx) {
                 assert.match(await ticket.textContent(), /Pago online · PIX/, 'ticket de pedido online diz que já está pago');
 
                 await customer.waitForFunction(() => !document.querySelector('.pix__code') || document.querySelector('#step-confirmation:not(.hidden)'), null, { timeout: 30_000 });
+                assert.deepEqual(ctx.browserOrder.issues.csp, [], 'cliente: nenhuma violação de CSP do cardápio à confirmação');
+                assert.deepEqual(ctx.browserOrder.issues.errors, [], 'cliente: nenhum erro de console');
 
                 await ticket.locator('.ticket__action').click(); // Iniciar preparo
                 await page.locator('#column-preparing').locator(`[data-order-code="${code}"]`).waitFor({ timeout: 10_000 });
@@ -207,6 +235,66 @@ export function registerBrowser(ctx) {
             } catch (err) {
                 await shot(page, 'cliente-balcao');
                 await shot(kitchenPage, 'cozinha-balcao');
+                throw err;
+            } finally {
+                await context.close();
+            }
+        });
+
+        it('acessibilidade: pedido de balcão feito SÓ com o teclado, com foco visível e sem violações sérias nas etapas', async () => {
+            // Sem animações: o axe mede contraste no estado final, não no meio de uma transição.
+            const context = await browser.newContext({ viewport: VIEWPORTS.desktop, timezoneId: noonTimezone(), locale: 'pt-BR', reducedMotion: 'reduce' });
+            const page = await context.newPage();
+            const name = `Teclado ${Date.now()}`;
+            const severe = {};
+            try {
+                await page.goto(`${FRONT}/customer-app/index.html`);
+                await page.locator('.meal-card').first().waitFor();
+                await page.keyboard.press('Tab'); // entra no modo teclado (foco visível)
+                await keyboardActivate(page, '.meal-card', 'Enter');
+                await page.waitForSelector('#step-side-dish:not(.hidden), #step-confirm-meal:not(.hidden)');
+                if (await page.isVisible('#confirm-meal-continue')) await keyboardActivate(page, '#confirm-meal-continue', 'Enter');
+                await page.locator('.side-dish-card').first().waitFor();
+                await keyboardActivate(page, '.side-dish-card', 'Enter');
+                await keyboardActivate(page, '#side-dish-continue', 'Enter');
+                await keyboardActivate(page, '#extras-continue', 'Enter');
+                await page.locator('.drink-card').first().waitFor();
+                await keyboardActivate(page, '.drink-card input', 'Space');
+                await keyboardActivate(page, '#drinks-continue', 'Enter');
+                await page.focus('#input-customer-name');
+                await page.keyboard.type(name);
+                await keyboardActivate(page, '#name-continue', 'Enter');
+                await page.waitForSelector('#step-pickup-time:not(.hidden)');
+                severe.horario = await severeA11y(page);
+                await page.focus('#input-pickup-time');
+                await page.keyboard.type('1515');
+                assert.equal(await page.inputValue('#input-pickup-time'), '15:15');
+                await keyboardActivate(page, '#pickup-time-continue', 'Enter');
+                severe.tipo = await severeA11y(page);
+                await keyboardActivate(page, 'input[name="order-type"][value="DINE_IN"]', 'Space');
+                await keyboardActivate(page, '#order-type-continue', 'Enter');
+                await page.waitForSelector('#step-payment:not(.hidden)');
+                severe.pagamento = await severeA11y(page);
+                await keyboardActivate(page, '#payment-mode-counter', 'Enter');
+                await page.waitForSelector('#payment-counter-view:not(.hidden)');
+                severe.balcao = await severeA11y(page);
+                await keyboardActivate(page, 'input[name="payment-method"][value="CASH"]', 'Space');
+                await keyboardActivate(page, '#payment-continue', 'Enter');
+                await page.waitForSelector('#notes-submit', { state: 'visible' });
+                severe.observacoes = await severeA11y(page);
+                await keyboardActivate(page, '#notes-submit', 'Enter');
+                await page.waitForSelector('#step-confirmation:not(.hidden)', { timeout: 20_000 });
+                severe.confirmacao = await severeA11y(page);
+
+                const order = await ctx.db.collection('orders').findOne({ customerName: name });
+                assert.equal(order.status, 'RECEIVED');
+                assert.equal(order.paymentMethod, 'CASH');
+                assert.deepEqual(severe, { horario: [], tipo: [], pagamento: [], balcao: [], observacoes: [], confirmacao: [] });
+
+                // Quadro da cozinha com tickets (inclui os selos "Pago online" e "Cobrar no balcão").
+                assert.deepEqual(await severeA11y(ctx.kitchenPage.page), [], 'quadro da cozinha');
+            } catch (err) {
+                await shot(page, 'cliente-teclado');
                 throw err;
             } finally {
                 await context.close();

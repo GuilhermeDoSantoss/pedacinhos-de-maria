@@ -32,7 +32,7 @@ O horário de retirada só aceita 11:00–15:30 (São Paulo). Fora disso, o back
 `APP_ORDER_PICKUP_POLICY_START_AT` (relógio só da política de retirada; a aplicação recusa essa variável no perfil
 `prod` e no Render) e o navegador usa um fuso em que são 12h.
 
-## Cobertura (76 testes)
+## Cobertura (77 testes)
 
 - **Pedido:** cardápio e imagens, total calculado, pedido online pendente invisível para a cozinha, PIX Copia e Cola
   sem redirecionamento, confirmação via webhook → Lambdas → SQS → backend, ticket único na cozinha por WebSocket,
@@ -58,7 +58,7 @@ O horário de retirada só aceita 11:00–15:30 (São Paulo). Fora disso, o back
 - **Segurança:** rotas protegidas, JWT vencido ou adulterado, KITCHEN pendente/aprovado sem acesso ao admin, STOMP
   anônimo e com token vencido, consulta pública sem telefone e sem sobrenome, validação de payload sem eco, limite de
   corpo (413), limite de login (429), cabeçalhos de segurança, CORS, actuator.
-- **Navegador:** pedido de balcão em débito pela tela, com o ticket "Cobrar no balcão" na cozinha e "Pago online" no pedido online; cardápio com o backend acordando (503 duas vezes, aviso e carga sem recarregar); pedido completo no celular com duplo toque (1 pedido), cozinha no desktop do ticket ao aviso de
+- **Navegador:** pedido de balcão feito só com o teclado (foco visível em cada controle) com axe-core nas etapas internas e no quadro da cozinha; pedido de balcão em débito pela tela, com o ticket "Cobrar no balcão" na cozinha e "Pago online" no pedido online; cardápio com o backend acordando (503 duas vezes, aviso e carga sem recarregar); pedido completo no celular com duplo toque (1 pedido), cozinha no desktop do ticket ao aviso de
   WhatsApp, queda do WebSocket com aviso e reconexão, JWT vencido volta ao login, erro HTTP com mensagem e botão
   reabilitado, 4 apps × 3 tamanhos (sem rolagem horizontal, sem violação de CSP, sem asset quebrado), axe-core sem
   violações críticas/sérias.

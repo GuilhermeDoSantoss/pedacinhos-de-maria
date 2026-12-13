@@ -24,7 +24,7 @@
     <header class="app-header">
         <img src="assets/icons/flower.svg" alt="" class="app-header__flower" aria-hidden="true">
         <h1 class="app-header__title">Pedacinhos de Maria</h1>
-        <h3 class="app-header__tagline">Comidas caseiras, feitas com muito amor e carinho!</h3>
+        <p class="app-header__tagline">Comidas caseiras, feitas com muito amor e carinho!</p>
     </header>
 
     <main>
@@ -100,10 +100,11 @@
 
         <!-- Etapa 4: Nome -->
         <section id="step-name" class="step hidden">
-            <h2 class="step__title">Qual é o seu nome?</h2>
+            <h2 class="step__title" id="name-title">Qual é o seu nome?</h2>
             <div class="form-field">
                 <input id="input-customer-name" type="text" class="form-input"
-                       placeholder="Seu nome" maxlength="60" autocomplete="name">
+                       placeholder="Seu nome" maxlength="60" autocomplete="name"
+                       aria-labelledby="name-title" aria-describedby="name-error">
                 <p id="name-error" class="form-error hidden"></p>
             </div>
             <div class="step__actions">
@@ -114,9 +115,10 @@
 
         <!-- Etapa 5: Horário de retirada -->
         <section id="step-pickup-time" class="step hidden">
-            <h2 class="step__title">Horário de retirada</h2>
+            <h2 class="step__title" id="pickup-time-title">Horário de retirada</h2>
             <div class="form-field">
-                <input id="input-pickup-time" type="time" class="form-input" min="11:00" max="15:30">
+                <input id="input-pickup-time" type="time" class="form-input" min="11:00" max="15:30"
+                       aria-labelledby="pickup-time-title" aria-describedby="pickup-time-error">
                 <p id="pickup-time-error" class="form-error hidden"></p>
             </div>
             <div class="step__actions">
@@ -149,11 +151,12 @@
 
         <!-- Etapa 7: Telefone (só para viagem) -->
         <section id="step-phone" class="step hidden">
-            <h2 class="step__title">Telefone para contato</h2>
+            <h2 class="step__title" id="phone-title">Telefone para contato</h2>
             <p class="step__subtitle">Precisamos do seu telefone para confirmar o pedido para viagem.</p>
             <div class="form-field">
                 <input id="input-phone-number" type="tel" class="form-input" inputmode="tel"
-                       placeholder="(21) 99999-9999" maxlength="15" autocomplete="tel">
+                       placeholder="(21) 99999-9999" maxlength="15" autocomplete="tel"
+                       aria-labelledby="phone-title" aria-describedby="phone-error">
                 <p id="phone-error" class="form-error hidden"></p>
             </div>
             <!-- Autorização opcional para o aviso por WhatsApp. Começa desmarcada, não é pré-preenchida e o pedido
@@ -257,10 +260,11 @@
 
         <!-- Etapa 10: Observações e envio -->
         <section id="step-notes" class="step hidden">
-            <h2 class="step__title">Observações (opcional)</h2>
+            <h2 class="step__title" id="notes-title">Observações (opcional)</h2>
             <div class="form-field">
                     <textarea id="input-observation" class="form-input form-textarea"
-                              placeholder="Ex.: se quer mais de um ovos, batata sem sal, frango bem ou mal passado, etc..." maxlength="140" rows="3"></textarea>
+                              placeholder="Ex.: se quer mais de um ovos, batata sem sal, frango bem ou mal passado, etc..." maxlength="140" rows="3"
+                              aria-labelledby="notes-title" aria-describedby="notes-error"></textarea>
                 <p id="notes-error" class="form-error hidden"></p>
             </div>
             <div class="step__actions">

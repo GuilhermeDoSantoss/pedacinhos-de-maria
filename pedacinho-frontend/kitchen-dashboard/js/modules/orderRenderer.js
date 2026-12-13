@@ -15,6 +15,12 @@ export function paymentBadge(order) {
         : { text: `Cobrar no balcão · ${method}`, kind: 'due' };
 }
 
+/** O backend devolve a retirada como HH:MM:SS; no ticket interessa só HH:MM. Valor fora do formato é mostrado como veio. */
+export function formatPickupTime(value) {
+    const match = /^(\d{2}:\d{2})(:\d{2})?$/.exec(String(value ?? ''));
+    return match ? match[1] : String(value ?? '');
+}
+
 const NEXT_ACTION_LABEL = {
     RECEIVED: 'Iniciar preparo',
     PREPARING: 'Marcar como pronto',
@@ -103,7 +109,7 @@ export function createOrderTicket(order, onAdvance, onNotifyReady, onOptOut = nu
         createElement('div', { className: 'ticket__meta' }, [
             createElement('span', { className: `ticket__badge ticket__badge--${order.orderType.toLowerCase()}` },
                 [ORDER_TYPE_LABELS[order.orderType]]),
-            createElement('span', { className: 'ticket__badge' }, [order.pickupTime]),
+            createElement('span', { className: 'ticket__badge' }, [formatPickupTime(order.pickupTime)]),
             createElement('span', { className: `ticket__badge ticket__badge--${paymentBadge(order).kind}` },
                 [paymentBadge(order).text]),
         ]),

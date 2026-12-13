@@ -233,13 +233,6 @@ body {
     background: var(--color-preparing);
 }
 
-/* Pagamento: verde só para o que já foi pago online; "cobrar no balcão" fica no selo neutro. Mesmo par de cores do
-   botão "marcar como entregue", conferido em tests/kitchen-dashboard/contrast.test.mjs. */
-.ticket__badge--paid {
-    background: var(--color-ready);
-    color: #10201A;
-}
-
 .ticket__contact {
     display: inline-flex;
     align-items: center;
@@ -633,6 +626,10 @@ body {
 .ticket__badge { background: color-mix(in srgb, var(--color-border) 80%, var(--color-surface)); padding: 4px 11px; font-weight: 700; }
 .ticket__badge--takeaway { background: var(--color-waiting); }
 .ticket__badge--dine_in { background: var(--color-preparing); color: #10201a; }
+/* Pagamento: verde só para o que JÁ FOI PAGO online; "cobrar no balcão" fica no selo neutro. Precisa vir depois da
+   regra .ticket__badge acima (mesma especificidade): antes dela o fundo neutro vencia e o texto escuro ficava ilegível
+   (1,59:1, apontado pelo axe-core). Par de cores conferido em tests/kitchen-dashboard/contrast.test.mjs. */
+.ticket__badge--paid { background: var(--color-ready); color: #10201a; }
 /* Observação do cliente: é o que mais se perde na correria — ganha caixa própria. */
 .ticket__observation {
     padding: var(--space-xs) var(--space-sm);

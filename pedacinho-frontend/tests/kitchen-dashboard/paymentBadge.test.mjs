@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { installFakeDom, makeOrder } from './fakeDom.mjs';
 
 installFakeDom();
-const { paymentBadge, createOrderTicket } = await import('../../kitchen-dashboard/js/modules/orderRenderer.js');
+const { paymentBadge, createOrderTicket, formatPickupTime } = await import('../../kitchen-dashboard/js/modules/orderRenderer.js');
 
 test('pedido ONLINE (só chega à cozinha depois do PIX confirmado): "Pago online"', () => {
     assert.deepEqual(paymentBadge({ paymentMode: 'ONLINE', paymentMethod: 'PIX' }), { text: 'Pago online · PIX', kind: 'paid' });
@@ -33,3 +33,13 @@ test('o ticket mostra o selo de pagamento com a classe do estado', () => {
     assert.match(due.textContent, /Cobrar no balcão · PIX/);
     assert.doesNotMatch(due.textContent, /Pago online/);
 });
+
+test('horário de retirada no ticket: HH:MM, sem os segundos que a API devolve', () => {
+    assert.equal(formatPickupTime('15:15:00'), '15:15');
+    assert.equal(formatPickupTime('12:30'), '12:30');
+    assert.equal(formatPickupTime(undefined), '');
+    const ticket = createOrderTicket(makeOrder({ pickupTime: '15:15:00', status: 'RECEIVED' }), () => {}, () => {});
+    assert.match(ticket.textContent, /15:15/);
+    assert.doesNotMatch(ticket.textContent, /15:15:00/);
+});
+

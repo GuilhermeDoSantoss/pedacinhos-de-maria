@@ -58,7 +58,7 @@ export function renderConfirmation(container, order) {
         createElement('dt', {}, ['Total']),
         createElement('dd', { className: 'confirmation__total-value' }, [formatCurrency(order.totalPrice)]),
         createElement('dt', {}, ['Retirada']),
-        createElement('dd', {}, [order.pickupTime]),
+        createElement('dd', {}, [String(order.pickupTime ?? '').replace(/^(\d{2}:\d{2}):\d{2}$/, '$1')]), // HH:MM, sem os segundos da API
         createElement('dt', {}, ['Tipo']),
         createElement('dd', {}, [ORDER_TYPE_LABELS[order.orderType] ?? order.orderType]),
     );
