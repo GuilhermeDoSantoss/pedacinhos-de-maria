@@ -4,18 +4,11 @@
  * (PickupTimePolicy) é a única fonte de verdade; se as duas divergirem, a
  * resposta de erro da API prevalece e é exibida normalmente.
  */
-let pickupTimePolicy = null;
-
-export async function loadPickupTimePolicy() {
-    const response = await fetch('http://localhost:8080/api/v1/orders/pickup-time-policy');
-    pickupTimePolicy = await response.json();
-}
+// Mesma janela de PickupTimePolicy no backend, que continua sendo a fonte de verdade.
+const PICKUP_TIME_POLICY = Object.freeze({ openingTime: '11:00', closingTime: '15:30' });
 
 function getPickupTimePolicy() {
-    if (!pickupTimePolicy) {
-        return { openingTime: '11:00', closingTime: '15:30' };
-    }
-    return pickupTimePolicy;
+    return PICKUP_TIME_POLICY;
 }
 
 export function validateCustomerName(name) {
