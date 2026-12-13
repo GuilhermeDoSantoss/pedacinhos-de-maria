@@ -67,12 +67,12 @@ app:
   internal:
     payment-events-hmac-secret: ${PAYMENT_EVENTS_HMAC_SECRET}
 
-  # Seleciona qual PaymentGateway fica ativo — "fake" (default) ou
-  # "mercadopago". Default "fake" preserva o comportamento de antes desta
-  # propriedade existir, sem exigir nenhuma configuração nova em nenhum
-  # ambiente já funcionando (ver FakePaymentGateway/MercadoPagoPaymentGateway).
+  # Seleciona qual PaymentGateway fica ativo: vazio/"none" (padrão: pagamento online indisponível, balcão normal),
+  # "mercadopago" ou "fake" (simulação; só com app.payment.simulation.allowed=true e perfil dev/test).
+  # O padrão era "fake", que o guard de PaymentProviderSelection recusa sem autorização explícita: a aplicação
+  # não subia sem PAYMENT_PROVIDER definido (CI vermelho em 9f17f05). Ver PaymentProviderSelection.
   payment:
-    provider: ${PAYMENT_PROVIDER:fake}
+    provider: ${PAYMENT_PROVIDER:}
 
   # Configuração do adapter real — só é efetivamente lida se
   # app.payment.provider=mercadopago (ver @ConditionalOnProperty em
