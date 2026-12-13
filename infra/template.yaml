@@ -74,6 +74,10 @@ Resources:
       CodeUri: ../webhook-lambda/
       Handler: handler.handler
       Description: Valida a assinatura RSA-SHA256 da OpenPix, normaliza e publica na SQS
+      # Liga a funcao ao grupo de logs declarado abaixo (com retencao). Sem isso a Lambda pode criar sozinha o grupo
+      # /aws/lambda/<nome>, sem retencao, e o recurso WebhookLogGroup falha por nome ja existente.
+      LoggingConfig:
+        LogGroup: !Ref WebhookLogGroup
       Environment:
         Variables:
           PAYMENT_EVENTS_QUEUE_URL: !Ref PaymentEventsQueue
@@ -103,6 +107,8 @@ Resources:
       CodeUri: ../consumer-lambda/
       Handler: handler.handler
       Description: Entrega eventos da SQS ao endpoint interno do Spring com HMAC
+      LoggingConfig:
+        LogGroup: !Ref ConsumerLogGroup
       Environment:
         Variables:
           SPRING_BASE_URL: !Ref SpringBaseUrl
@@ -168,6 +174,52 @@ Resources:
       Period: 300
       EvaluationPeriods: 1
       Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  # O Spring recusou o HMAC do Consumer (segredo divergente entre a Lambda e o Render). Sem este alarme a divergencia
+  # so aparece quando os eventos chegam a DLQ, minutos depois e ja com pagamentos represados.
+  ConsumerSecurityAlertMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref ConsumerLogGroup
+      FilterPattern: '"CONSUMER_SECURITY_ALERT"'
+      MetricTransformations:
+        - MetricNamespace: PedacinhosDeMaria/Payments
+          MetricName: ConsumerHmacRejected
+          MetricValue: "1"
+          DefaultValue: 0
+
+  ConsumerHmacRejectedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: O backend recusou o HMAC da Consumer Lambda. Conferir PAYMENT_EVENTS_HMAC_SECRET no Render e ConsumerSpringHmacSecret.
+      Namespace: PedacinhosDeMaria/Payments
+      MetricName: ConsumerHmacRejected
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  # Evento parado na fila principal por mais de 10 minutos: o backend nao esta processando (fora do ar, dormindo alem
+  # da janela de retentativas ou recusando). Avisa antes de a mensagem esgotar as tentativas e cair na DLQ.
+  PaymentEventsAgeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Evento de pagamento aguardando ha mais de 10 minutos na fila principal.
+      Namespace: AWS/SQS
+      MetricName: ApproximateAgeOfOldestMessage
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt PaymentEventsQueue.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 600
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref AlertsTopic]
