@@ -94,11 +94,32 @@ public class GlobalExceptionHandler {
                     "Corpo da requisição excede o limite permitido", request.getRequestURI());
             return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(tooLarge);
         }
-        log.warn("Corpo da requisição malformado em {}: {}", request.getRequestURI(),
-                ex.getMostSpecificCause().getMessage());
+        // Nunca a mensagem do Jackson: ela ecoa o valor enviado pelo cliente (nome, telefone, observação do pedido).
+        // Só o tipo do erro e o caminho dos campos, que vêm do DTO e não do cliente.
+        log.warn("Corpo da requisição malformado em {}: erro={} campo={}", request.getRequestURI(),
+                ex.getMostSpecificCause().getClass().getSimpleName(), jsonFieldPath(ex));
         ApiError error = ApiError.of(HttpStatus.BAD_REQUEST.value(), HttpStatus.BAD_REQUEST.getReasonPhrase(),
                 "Corpo da requisição inválido", request.getRequestURI());
         return ResponseEntity.badRequest().body(error);
+    }
+
+    private static String jsonFieldPath(HttpMessageNotReadableException ex) {
+        Throwable cause = ex.getCause();
+        if (!(cause instanceof com.fasterxml.jackson.databind.JsonMappingException mapping) || mapping.getPath().isEmpty()) {
+            return "-";
+        }
+        StringBuilder path = new StringBuilder();
+        for (com.fasterxml.jackson.databind.JsonMappingException.Reference ref : mapping.getPath()) {
+            if (ref.getFieldName() != null) {
+                if (!path.isEmpty()) {
+                    path.append('.');
+                }
+                path.append(ref.getFieldName());
+            } else if (ref.getIndex() >= 0) {
+                path.append('[').append(ref.getIndex()).append(']');
+            }
+        }
+        return path.isEmpty() ? "-" : path.toString();
     }
 
     /**

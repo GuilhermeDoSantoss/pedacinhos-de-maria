@@ -10,7 +10,10 @@ services:
       - "8080:8080"
     environment:
       SPRING_PROFILES_ACTIVE: dev
-      MONGODB_URI: ${MONGODB_URI}
+      MONGODB_URI: ${MONGODB_URI:?defina MONGODB_URI no .env}
+      # Obrigatórias: application.yml não tem valor padrão para nenhuma das duas e a aplicação não sobe sem elas.
+      JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET no .env}
+      PAYMENT_EVENTS_HMAC_SECRET: ${PAYMENT_EVENTS_HMAC_SECRET:?defina PAYMENT_EVENTS_HMAC_SECRET no .env}
       CORS_ALLOWED_ORIGINS: http://localhost:5500,http://127.0.0.1:5500,http://localhost:5501,http://127.0.0.1:5501
       # Opcionais — não têm default hardcoded no application.yml (correto,
       # não são segredo de mentira). Sem definir no seu .env/shell, a

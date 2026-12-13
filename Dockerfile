@@ -33,4 +33,8 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=40s \
   CMD wget --no-verbose --tries=1 --spider http://localhost:${PORT:-8080}/actuator/health || exit 1
 
-ENTRYPOINT ["java", "-jar", "app.jar"]
+# Flags de startup rápido. No Render gratuito (0,1 CPU) o serviço dorme sem tráfego e o cold start é o que o cliente
+# espera na primeira visita: medido com docker --cpus=0.1 --memory=512m, a primeira resposta caiu de 188 s (JVM
+# padrão) para 94 s. TieredStopAtLevel=1 compila só com o C1 (menos CPU no startup; pico de desempenho menor, sem
+# impacto no volume deste restaurante) e SerialGC evita threads de GC num contêiner de 1 CPU fracionária.
+ENTRYPOINT ["java", "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]

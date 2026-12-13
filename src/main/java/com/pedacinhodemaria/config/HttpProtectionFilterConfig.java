@@ -96,7 +96,9 @@ public class HttpProtectionFilterConfig {
         requireInRange("app.http.login-guard.max-known-accounts", maxKnownAccounts, 10_000);
 
         LoginRateLimitFilter filter = new LoginRateLimitFilter(
-                new FixedWindowRateLimiter(perEmailPerMinute, Duration.ofMinutes(1), maxTrackedEmails, clock),
+                new FixedWindowRateLimiter(perEmailPerMinute, Duration.ofMinutes(1), maxTrackedEmails,
+                        perEmailPerMinute * FixedWindowRateLimiter.DEFAULT_OVERFLOW_MULTIPLIER,
+                        maxKnownAccounts, clock),
                 new RecentSuccessRegistry(clock, Duration.ofHours(knownAccountTtlHours), maxKnownAccounts),
                 new HttpErrorResponseWriter(allowedOrigins));
 

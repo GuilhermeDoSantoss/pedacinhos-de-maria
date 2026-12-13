@@ -1,5 +1,6 @@
 package com.pedacinhodemaria.modules.auth.service;
 
+import com.pedacinhodemaria.shared.logging.LogMasking;
 import com.pedacinhodemaria.modules.auth.domain.User;
 import com.pedacinhodemaria.modules.auth.domain.UserRole;
 import com.pedacinhodemaria.modules.auth.domain.UserStatus;
@@ -56,7 +57,7 @@ public class RegisterUserUseCase {
                 .build();
 
         User saved = userRepository.save(user);
-        log.info("Novo cadastro no Kitchen Dashboard: {} — aguardando aprovação de um OWNER", saved.getEmail());
+        log.info("Novo cadastro no Kitchen Dashboard: {} — aguardando aprovação de um OWNER", LogMasking.maskEmail(saved.getEmail()));
 
         return toResponse(saved);
     }

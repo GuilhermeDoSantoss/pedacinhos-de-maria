@@ -158,7 +158,9 @@ test('CSS e HTML: estados escondidos só sob .motion-ready, redução de movimen
     const refs = [...html.matchAll(/(?:href|src)="((?:css|js)\/[^"]+)"/g)].map((m) => m[1]);
     const versions = new Set(refs.map((ref) => (ref.match(/\?v=(\d{8})$/) ?? [])[1]));
     assert.ok(refs.length >= 4 && versions.size === 1 && !versions.has(undefined), `versões: ${refs.join(' ')}`);
-    assert.doesNotMatch(html, /https?:\/\/(?!www\.w3\.org)/, 'nenhum recurso externo novo no HTML');
+    // A meta CSP lista hosts permitidos (as fontes que o CSS já importa), não carrega recurso: fica fora desta checagem.
+    const withoutCsp = html.replace(/<meta\s+http-equiv="Content-Security-Policy"[^>]*>/i, '');
+    assert.doesNotMatch(withoutCsp, /https?:\/\/(?!www\.w3\.org)/, 'nenhum recurso externo novo no HTML');
     const motion = await readFile(new URL('../../landing-page/js/motion.js', import.meta.url), 'utf-8');
     assert.doesNotMatch(motion, /fetch\(|XMLHttpRequest|localStorage|setInterval|setAttribute\('href'|\.href\s*=|data-link/,
         'movimento não faz rede, não guarda nada e não altera o destino de nenhum link');

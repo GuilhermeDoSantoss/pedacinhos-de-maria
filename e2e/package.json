@@ -1,0 +1,18 @@
+{
+  "name": "pedacinho-e2e-local",
+  "private": true,
+  "type": "module",
+  "description": "E2E local sem provedores externos: backend real, MongoDB, ElasticMQ (SQS), Lambdas reais, OpenPix e Meta simulados, navegador headless.",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 --test-timeout=900000 tests/all.e2e.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@aws-sdk/client-sqs": "3.637.0",
+    "axe-core": "4.10.2",
+    "mongodb": "6.10.0",
+    "playwright": "1.63.0"
+  }
+}

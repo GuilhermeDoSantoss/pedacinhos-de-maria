@@ -1,5 +1,6 @@
 package com.pedacinhodemaria.modules.auth.service;
 
+import com.pedacinhodemaria.shared.logging.LogMasking;
 import com.pedacinhodemaria.modules.auth.domain.User;
 import com.pedacinhodemaria.modules.auth.dto.LoginRequest;
 import com.pedacinhodemaria.modules.auth.dto.TokenResponse;
@@ -59,7 +60,7 @@ public class AuthenticateUserUseCase {
 
         try {
             String normalizedEmail = request.email().trim().toLowerCase();
-            log.info("AUTH_LOGIN_START loginId={} email={}", loginId, maskEmail(normalizedEmail));
+            log.info("AUTH_LOGIN_START loginId={} email={}", loginId, LogMasking.maskEmail(normalizedEmail));
 
             long authStart = System.nanoTime();
             authenticationManager.authenticate(
@@ -99,24 +100,5 @@ public class AuthenticateUserUseCase {
         } finally {
             MDC.remove("loginId");
         }
-    }
-
-    /**
-     * g***@***.com — nunca o e-mail completo nos logs desta classe. Mantém
-     * só o primeiro caractere da parte local e o TLD, suficiente para um
-     * humano reconhecer "foi uma tentativa do Fulano" durante uma
-     * investigação, sem expor o e-mail inteiro em log de produção.
-     */
-    private static String maskEmail(String email) {
-        if (email == null || !email.contains("@")) {
-            return "***";
-        }
-        int at = email.indexOf('@');
-        String local = email.substring(0, at);
-        String domain = email.substring(at + 1);
-        String firstChar = local.isEmpty() ? "*" : local.substring(0, 1);
-        int lastDot = domain.lastIndexOf('.');
-        String tld = lastDot >= 0 ? domain.substring(lastDot) : "";
-        return firstChar + "***@***" + tld;
     }
 }
