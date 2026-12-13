@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { installFakeDom, findTicket, columnOf, allTickets, makeOrder, FakeElement } from './fakeDom.mjs';
 
 const storage = new Map();
-const env = { alerts: [], reloads: 0, sockets: [], timeouts: [], requests: [], routes: {}, skew: 0 };
+const env = { alerts: [], reloads: 0, sockets: [], timeouts: [], intervals: [], requests: [], routes: {}, skew: 0 };
 let dom;
 let server;
 let scenario = 0;
@@ -42,6 +42,9 @@ globalThis.localStorage = { getItem: (k) => storage.get(k) ?? null, setItem: (k,
 let timerId = 0;
 globalThis.setTimeout = (fn, ms) => { const id = ++timerId; env.timeouts.push({ id, fn, ms }); return id; };
 globalThis.clearTimeout = (id) => { const i = env.timeouts.findIndex((t) => t.id === id); if (i >= 0) env.timeouts.splice(i, 1); };
+// Ressincronização de segurança (setInterval): capturada para o teste disparar o ciclo na hora que quiser.
+globalThis.setInterval = (fn, ms) => { const id = ++timerId; env.intervals.push({ id, fn, ms }); return id; };
+globalThis.clearInterval = (id) => { const i = env.intervals.findIndex((t) => t.id === id); if (i >= 0) env.intervals.splice(i, 1); };
 const realNow = Date.now.bind(Date);
 Date.now = () => realNow() + env.skew;
 const realConsoleError = console.error;
@@ -86,7 +89,7 @@ async function loadPage({ session = true } = {}) {
         '#register-name': new FakeElement('input'), '#register-email': new FakeElement('input'),
         '#register-password': new FakeElement('input'), '#register-submit': new FakeElement('button'),
     });
-    env.alerts.length = 0; env.sockets.length = 0; env.timeouts.length = 0; env.requests.length = 0;
+    env.alerts.length = 0; env.sockets.length = 0; env.timeouts.length = 0; env.intervals.length = 0; env.requests.length = 0;
     env.reloads = 0; env.skew = 0; env.routes = {};
     storage.clear();
     if (session) saveSession('jwt-test', 3600);
@@ -411,3 +414,56 @@ test('18. atualização de status preservada: funciona durante a queda e depois 
 });
 
 test.after(() => { console.error = realConsoleError; });
+
+// ---------- Ressincronização de segurança (pedido gravado cujo aviso por WebSocket se perdeu) ----------
+
+const safetyTick = async () => { env.intervals[0].fn(); await settle(); };
+
+test('19. aviso perdido: um pedido de balcão que não chegou pelo WebSocket aparece na ressincronização periódica', async () => {
+    await startConnected();
+    assert.equal(env.intervals.length, 1, 'um único ciclo de segurança por turno');
+    assert.equal(env.intervals[0].ms, 60_000);
+    const before = gets();
+
+    server.push(makeOrder({ orderCode: 'PM-BALCAO', status: 'RECEIVED' })); // gravado, mas nenhum MESSAGE chegou
+    await safetyTick();
+
+    assert.equal(gets(), before + 1, 'uma consulta por ciclo');
+    assert.deepEqual(codes(), ['PM-1', 'PM-2', 'PM-BALCAO']);
+    assert.equal(bannerVisible(), false);
+
+    await safetyTick();
+    assert.deepEqual(codes(), ['PM-1', 'PM-2', 'PM-BALCAO'], 'sem ticket duplicado no ciclo seguinte');
+});
+
+test('20. durante a queda o ciclo de segurança não consulta: a reconexão já ressincroniza', async () => {
+    await startConnected();
+    socket().drop();
+    const before = gets();
+
+    await safetyTick();
+
+    assert.equal(gets(), before, 'nenhuma consulta em paralelo à reconexão');
+    assert.equal(bannerVisible(), true);
+});
+
+test('21. sessão vencida: o ciclo de segurança não consulta com token vencido; avisa uma vez e volta ao login', async () => {
+    await startConnected();
+    const before = gets();
+    env.skew += 3_700_000; // passou 1 h: o JWT local venceu
+
+    await safetyTick();
+
+    assert.equal(gets(), before);
+    assert.equal(env.alerts.length, 1);
+    assert.match(env.alerts[0], /sessão expirou/i);
+    assert.equal(env.reloads, 1);
+    assert.equal(env.intervals.length, 0, 'ciclo encerrado junto com a sessão');
+});
+
+test('22. logout encerra o ciclo de segurança', async () => {
+    await startConnected();
+    dom.fixed['#logout-button'].click();
+    assert.equal(env.intervals.length, 0);
+});
+

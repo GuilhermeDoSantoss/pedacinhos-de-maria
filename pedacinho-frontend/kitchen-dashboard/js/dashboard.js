@@ -26,6 +26,12 @@ let syncError = null; // texto da última falha ao carregar/atualizar os pedidos
 let syncSeq = 0; // só a ressincronização mais recente pode mexer no quadro
 let sessionEnded = false; // logout ou sessão vencida: nada da sessão antiga mexe mais na tela
 
+// Ressincronização de segurança. O WebSocket é o caminho normal, mas um aviso pode se perder (falha do broker, conexão
+// morta em silêncio): o pedido está gravado e ninguém na cozinha o vê. A cada minuto, com a conexão dada como boa, a
+// tela consulta os pedidos ativos; o que faltava aparece e nada duplica (mesma rotina da reconexão).
+const SAFETY_SYNC_INTERVAL_MS = 60_000;
+let safetySyncTimer = null;
+
 /**
  * NOVO (Fase 2B): ponto de entrada agora decide entre a tela de auth e a
  * área da cozinha, em vez de ir direto pro gate de início de turno. O board
@@ -58,7 +64,28 @@ function enterKitchenArea() {
 /** Encerra o tempo real desta sessão: sem reconexão, sem eventos e sem respostas atrasadas mexendo na tela. */
 function stopRealtime() {
     sessionEnded = true;
+    stopSafetySync();
     stompClient?.disconnect();
+}
+
+function startSafetySync() {
+    stopSafetySync();
+    safetySyncTimer = setInterval(() => {
+        if (sessionEnded) return;
+        if (!hasValidSession()) {
+            // Com o token vencido o backend já não entrega pedidos a esta tela: volta ao login em vez de ficar muda.
+            stopRealtime();
+            expireSession();
+            return;
+        }
+        if (realtime !== 'ok') return; // em queda ou reconectando: a reconexão já ressincroniza
+        syncOrders();
+    }, SAFETY_SYNC_INTERVAL_MS);
+}
+
+function stopSafetySync() {
+    if (safetySyncTimer !== null) clearInterval(safetySyncTimer);
+    safetySyncTimer = null;
 }
 
 function renderBoardNotice() {
@@ -125,6 +152,7 @@ async function startShift() {
 
     await loadInitialOrders();
     connectWebSocket();
+    if (!sessionEnded) startSafetySync();
 }
 
 /**

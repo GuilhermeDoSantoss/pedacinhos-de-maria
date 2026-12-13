@@ -86,7 +86,9 @@ test('início do turno: carrega os pedidos, conecta o WebSocket e não cria nenh
     assert.equal(columnOf(dom.columns, 'PM-1'), 'RECEIVED');
     assert.equal(columnOf(dom.columns, 'PM-2'), 'PREPARING');
     assert.equal(env.sockets.length, 1);
-    assert.equal(env.intervals.length, 0, 'nenhum setInterval: a automação visual de 35 minutos não existe mais');
+    // A automação visual de 35 minutos (que movia pedidos sozinha) não existe mais. O único setInterval permitido é a
+    // ressincronização de segurança de 60 s, que só LÊ os pedidos do backend e nunca muda status por conta própria.
+    assert.deepEqual(env.intervals.map((timer) => timer.ms), [60_000]);
 });
 
 test('conexão pronta: assina o tópico uma única vez, autentica o CONNECT e ressincroniza com o backend', async () => {
