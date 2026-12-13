@@ -32,10 +32,11 @@
         -->
         <section id="step-menu" class="step">
             <h1 class="step__title">Cardápio de hoje</h1>
-            <p id="menu-loading" class="menu-state">Carregando cardápio...</p>
-            <p id="menu-error" class="menu-state menu-state--error hidden">
-                Não foi possível carregar o cardápio. Verifique sua conexão e recarregue a página.
-            </p>
+            <p id="menu-loading" class="menu-state" role="status" aria-live="polite">Carregando cardápio...</p>
+            <div id="menu-error" class="menu-state menu-state--error hidden" role="alert">
+                <p>Não foi possível carregar o cardápio agora. Verifique sua conexão e tente novamente.</p>
+                <button type="button" id="menu-retry" class="btn btn--primary">Tentar novamente</button>
+            </div>
             <div id="menu-list" class="hidden"></div>
         </section>
 
