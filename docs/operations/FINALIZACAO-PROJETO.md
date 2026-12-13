@@ -22,8 +22,12 @@ Render e nos parâmetros do SAM.
 
 ## Etapa 1 — Rotacionar e configurar o MongoDB Atlas (primeira etapa)
 
-**Pré-requisitos:** acesso de administração ao projeto do Atlas; PR #3 mesclada ou o backend com a correção do
-`collMod` (sem ela, um usuário só `readWrite` derruba o segundo deploy); `cd e2e && npm ci` numa máquina autorizada.
+**Pré-requisitos:**
+- acesso de administração ao projeto do Atlas;
+- `cd e2e && npm ci` numa máquina autorizada;
+- **o deploy ativo em produção contém o commit `1cbfbc0`** (correção do `collMod`). Sem ela, um usuário só
+  `readWrite` derruba o segundo deploy. Conferir com `git merge-base --is-ancestor 1cbfbc0 <commit do deploy ativo>`;
+  ver `PRE-MERGE-PRS-1-2-3.md`, seção 6.
 
 **Configuração:**
 1. Database Access → criar o usuário de **produção** `readWrite@<banco de produção>` e o de **homologação**
@@ -257,6 +261,8 @@ Checklist (todas as linhas com evidência):
 ---
 
 ## Etapa 8 — Autorizar os merges e deploys restantes, na ordem segura
+
+Verificações do painel, dados e rollback detalhados: `PRE-MERGE-PRS-1-2-3.md`.
 
 Ordem (cada merge só com o CI verde no head):
 
