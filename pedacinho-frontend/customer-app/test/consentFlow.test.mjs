@@ -263,3 +263,34 @@ test('nenhum login, e-mail ou cadastro é exigido, e nada de consentimento fica 
     }
     assert.equal(document.querySelectorAll('input[type="email"], input[type="password"]').length, 0);
 });
+
+// ------------------------------------------------------------------ envio duplicado
+
+test('dois cliques em "Fazer Pedido" durante a revalidação do PIX criam um único pedido', async () => {
+    await reachOrderTypeStep();
+    await chooseOrderType('DINE_IN');
+    await click('#payment-mode-online');
+    await tick(31_000); // a disponibilidade em cache expira: o envio volta a consultar o backend antes de criar
+
+    $('#notes-submit').click();
+    $('#notes-submit').click();
+    await flush();
+
+    assert.equal(calls.filter((c) => c === 'POST /orders').length, 1);
+    assert.equal(calls.filter((c) => c === 'POST /orders/AB12CD/payment').length, 1);
+});
+
+test('o botão fica desabilitado desde o clique e volta a funcionar depois de uma recusa', async () => {
+    await reachOrderTypeStep();
+    await chooseOrderType('DINE_IN');
+    await click('#payment-mode-online');
+    await tick(31_000);
+    availabilityAnswers = [[200, { onlineAvailable: false }]];
+
+    $('#notes-submit').click();
+    assert.equal($('#notes-submit').disabled, true);
+    await flush();
+
+    assert.equal(calls.filter((c) => c === 'POST /orders').length, 0);
+    assert.equal($('#notes-submit').disabled, false);
+});

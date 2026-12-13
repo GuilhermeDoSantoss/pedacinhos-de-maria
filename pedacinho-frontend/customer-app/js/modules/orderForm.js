@@ -418,22 +418,25 @@ async function handleSubmit() {
     const error = validateObservation(observationInput.value);
     if (!showFieldError('#notes-error', error)) return;
 
-    draft.observation = observationInput.value.trim();
-
-    // Revalida o PIX antes de criar o pedido: se ficou indisponível, nenhum pedido aguardando pagamento é criado.
-    if (draft.paymentMode === 'ONLINE' && !(await onlinePayment.ensureAvailable())) {
-        draft.paymentMode = '';
-        draft.paymentMethod = '';
-        goToStep('payment');
-        showFieldError('#payment-error', 'O pagamento online não está disponível agora. Escolha pagar no balcão.');
-        return;
-    }
-
+    // O botão é travado ANTES de qualquer espera: a revalidação do PIX abaixo pode levar segundos, e um segundo
+    // clique nesse intervalo criava dois pedidos (e duas cobranças) para o mesmo cliente.
     const submitButton = qs('#notes-submit');
+    if (submitButton.disabled) return;
     submitButton.disabled = true;
     submitButton.textContent = 'Enviando...';
 
+    draft.observation = observationInput.value.trim();
+
     try {
+        // Revalida o PIX antes de criar o pedido: se ficou indisponível, nenhum pedido aguardando pagamento é criado.
+        if (draft.paymentMode === 'ONLINE' && !(await onlinePayment.ensureAvailable())) {
+            draft.paymentMode = '';
+            draft.paymentMethod = '';
+            goToStep('payment');
+            showFieldError('#payment-error', 'O pagamento online não está disponível agora. Escolha pagar no balcão.');
+            return;
+        }
+
         const order = await createOrder({
             customerName: draft.customerName,
             mealId: draft.meal.id,
