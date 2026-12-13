@@ -54,12 +54,13 @@ class CreateOrderUseCasePaymentModeTest {
     @Mock private PhoneNumberNormalizer phoneNumberNormalizer;
 
     private CreateOrderUseCase useCase;
+    private boolean onlineAvailable = true;
 
     @BeforeEach
     void setUp() {
         PickupTimePolicy policy = new PickupTimePolicy(Clock.fixed(Instant.parse("2024-01-01T10:30:00Z"), ZoneId.of("UTC")));
         useCase = new CreateOrderUseCase(menuService, sideDishService, extraService, drinkService, orderRepository,
-                orderMapper, eventPublisher, codeGenerator, policy, phoneNumberNormalizer);
+                orderMapper, eventPublisher, codeGenerator, policy, phoneNumberNormalizer, () -> onlineAvailable);
     }
 
     private void stubOrderPersistence() {
@@ -118,5 +119,28 @@ class CreateOrderUseCasePaymentModeTest {
         assertThatThrownBy(() -> useCase.execute(request)).isInstanceOf(InvalidPaymentModeException.class);
 
         verifyNoInteractions(menuService, orderRepository, eventPublisher);
+    }
+
+    /** Sem provedor pronto, o pedido ONLINE ficaria preso aguardando um pagamento que não pode ser criado. */
+    @Test
+    void anOnlineOrderIsRefusedBeforeAnythingIsSavedWhenOnlinePaymentIsUnavailable() {
+        onlineAvailable = false;
+
+        assertThatThrownBy(() -> useCase.execute(request(PaymentMethod.PIX, PaymentMode.ONLINE)))
+                .isInstanceOf(com.pedacinhodemaria.shared.exception.PaymentNotAllowedException.class)
+                .hasMessageContaining("indisponível");
+
+        verify(orderRepository, never()).save(any(Order.class));
+        verifyNoInteractions(codeGenerator, eventPublisher);
+    }
+
+    @Test
+    void aCounterOrderIsStillAcceptedWhenOnlinePaymentIsUnavailable() {
+        onlineAvailable = false;
+        stubOrderPersistence();
+
+        useCase.execute(request(PaymentMethod.PIX, PaymentMode.AT_COUNTER));
+
+        verify(orderRepository).save(argThat(order -> order.getStatus() == OrderStatus.RECEIVED));
     }
 }

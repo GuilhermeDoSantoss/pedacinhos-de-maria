@@ -77,7 +77,7 @@ class CreateOrderUseCaseConsentTest {
             }
         };
         useCase = new CreateOrderUseCase(menuService, sideDishService, extraService, drinkService, orderRepository,
-                orderMapper, eventPublisher, codeGenerator, new PickupTimePolicy(fixedClock), phoneNumberNormalizer);
+                orderMapper, eventPublisher, codeGenerator, new PickupTimePolicy(fixedClock), phoneNumberNormalizer, () -> true);
 
         Meal meal = Meal.builder()
                 .id("meal-1").name("Feijoada").price(new BigDecimal("28.90")).estimatedPrepTimeMinutes(30)

@@ -21,6 +21,8 @@ import com.pedacinhodemaria.modules.order.dto.OrderResponse;
 import com.pedacinhodemaria.modules.order.repository.OrderRepository;
 import com.pedacinhodemaria.modules.order.mapper.OrderMapper;
 import com.pedacinhodemaria.modules.order.websocket.OrderEventPublisher;
+import com.pedacinhodemaria.modules.payment.service.OnlinePaymentAvailability;
+import com.pedacinhodemaria.shared.exception.PaymentNotAllowedException;
 import com.pedacinhodemaria.shared.exception.InvalidPaymentModeException;
 import com.pedacinhodemaria.shared.exception.InvalidPhoneNumberException;
 import lombok.RequiredArgsConstructor;
@@ -63,6 +65,7 @@ public class CreateOrderUseCase {
     private final OrderCodeGenerator codeGenerator;
     private final PickupTimePolicy pickupTimePolicy;
     private final PhoneNumberNormalizer phoneNumberNormalizer;
+    private final OnlinePaymentAvailability onlinePaymentAvailability;
 
     /**
      * Cria um pedido e, se for de balcão, notifica a cozinha em tempo real.
@@ -77,6 +80,7 @@ public class CreateOrderUseCase {
      * quanto o pedido de fato custa.
      *
      * @throws InvalidPaymentModeException se o pedido for ONLINE com forma de pagamento diferente de PIX
+     * @throws PaymentNotAllowedException se o pedido for ONLINE e o pagamento online estiver indisponível
      * @throws com.pedacinhodemaria.shared.exception.MealNotFoundException se o mealId não existir ou não estiver ativo
      * @throws com.pedacinhodemaria.shared.exception.SideDishNotFoundException se o sideDishId não existir ou não estiver ativo
      * @throws com.pedacinhodemaria.shared.exception.ExtraNotFoundException se algum extraId não existir ou não estiver ativo
@@ -141,6 +145,12 @@ public class CreateOrderUseCase {
         PaymentMode mode = request.paymentMode() != null ? request.paymentMode() : PaymentMode.AT_COUNTER;
         if (mode == PaymentMode.ONLINE && request.paymentMethod() != PaymentMethod.PIX) {
             throw new InvalidPaymentModeException("O pagamento online só aceita PIX");
+        }
+        // Sem provedor pronto o pedido nasceria PENDING_PAYMENT sem nunca poder ser pago nem chegar à cozinha.
+        if (mode == PaymentMode.ONLINE && !onlinePaymentAvailability.isAvailable()) {
+            log.warn("ORDER_ONLINE_REFUSED reason=ONLINE_PAYMENT_UNAVAILABLE");
+            throw new PaymentNotAllowedException(
+                    "O pagamento online está indisponível no momento. Escolha pagar no balcão.");
         }
         return mode;
     }

@@ -81,7 +81,7 @@ class CreateOrderUseCaseTest {
         };
         pickupTimePolicy = new PickupTimePolicy(fixedClock);
         useCase = new CreateOrderUseCase(menuService, sideDishService, extraService, drinkService, orderRepository,
-                orderMapper, eventPublisher, codeGenerator, pickupTimePolicy, phoneNumberNormalizer);
+                orderMapper, eventPublisher, codeGenerator, pickupTimePolicy, phoneNumberNormalizer, () -> true);
 
         activeMeal = Meal.builder()
                 .id("meal-1")
