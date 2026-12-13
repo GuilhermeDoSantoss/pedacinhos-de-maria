@@ -9,6 +9,7 @@ import com.pedacinhodemaria.modules.auth.repository.UserRepository;
 import com.pedacinhodemaria.shared.exception.EmailAlreadyExistsException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import com.pedacinhodemaria.testsupport.logging.LogCapture;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
@@ -118,5 +119,19 @@ class RegisterUserUseCaseTest {
 
         verify(userRepository, never()).save(any(User.class));
         verify(passwordEncoder, never()).encode(anyString());
+    }
+
+    @Test
+    void oLogDoCadastroNaoRegistraOEmailCompleto() {
+        when(userRepository.existsByEmail("maria@exemplo.com")).thenReturn(false);
+        when(passwordEncoder.encode("senhaSegura123")).thenReturn("$2a$10$hashSimulado");
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        try (LogCapture log = LogCapture.of(RegisterUserUseCase.class)) {
+            useCase.execute(validRequest);
+
+            log.assertNoneContain("maria@exemplo.com", "maria@");
+            assertThat(log.messages()).anyMatch(m -> m.contains("m***@***.com"));
+        }
     }
 }

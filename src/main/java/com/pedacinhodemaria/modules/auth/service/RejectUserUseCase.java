@@ -1,5 +1,6 @@
 package com.pedacinhodemaria.modules.auth.service;
 
+import com.pedacinhodemaria.shared.logging.LogMasking;
 import com.pedacinhodemaria.modules.auth.domain.User;
 import com.pedacinhodemaria.modules.auth.domain.UserStatus;
 import com.pedacinhodemaria.modules.auth.dto.UserResponse;
@@ -32,7 +33,7 @@ public class RejectUserUseCase {
         user.setUpdatedAt(Instant.now());
         User saved = userRepository.save(user);
 
-        log.info("Usuário {} rejeitado — login permanece negado", saved.getEmail());
+        log.info("Usuário {} rejeitado — login permanece negado", LogMasking.maskEmail(saved.getEmail()));
 
         return toResponse(saved);
     }
