@@ -63,7 +63,7 @@ async function choose(page, name, value) {
 }
 
 /** Percorre o formulário do Customer App até o envio. Devolve o nome usado. */
-async function fillCustomerOrder(page, name) {
+async function fillCustomerOrder(page, name, { counterMethod = null } = {}) {
     await page.goto(`${FRONT}/customer-app/index.html`);
     await page.locator('.meal-card').first().click();
     // Prato que exige acompanhamento vai direto à escolha do acompanhamento; os demais passam pela confirmação.
@@ -87,8 +87,18 @@ async function fillCustomerOrder(page, name) {
     await page.click('#phone-continue');
     await choose(page, 'disposable-cutlery', 'no');
     await page.click('#cutlery-continue');
-    await page.click('#payment-mode-online'); // PIX online avança sozinho; o "Continuar" só aparece no balcão
-    if (await page.isVisible('#payment-continue')) await page.click('#payment-continue');
+    if (counterMethod) {
+        // Balcão: escolhe a forma presencial e continua.
+        await page.click('#payment-mode-counter');
+        await page.waitForSelector('#payment-counter-view:not(.hidden)');
+        assert.deepEqual(await page.locator('input[name="payment-method"]').evaluateAll((els) => els.map((e) => e.value)),
+            ['CASH', 'PIX', 'CREDIT_CARD', 'DEBIT_CARD'], 'as quatro formas presenciais');
+        await choose(page, 'payment-method', counterMethod);
+        await page.click('#payment-continue');
+    } else {
+        await page.click('#payment-mode-online'); // PIX online avança sozinho; o "Continuar" só aparece no balcão
+        if (await page.isVisible('#payment-continue')) await page.click('#payment-continue');
+    }
     await page.waitForSelector('#notes-submit', { state: 'visible' });
 }
 
@@ -144,6 +154,7 @@ export function registerBrowser(ctx) {
                 assert.equal(await postWebhook(ctx.webhook.url, ctx.openpix.webhook('OPENPIX:CHARGE_COMPLETED', paymentId)), 200);
                 await ticket.waitFor({ timeout: 20_000 });
                 assert.match(await ticket.textContent(), new RegExp(name.split(' ')[0]));
+                assert.match(await ticket.textContent(), /Pago online · PIX/, 'ticket de pedido online diz que já está pago');
 
                 await customer.waitForFunction(() => !document.querySelector('.pix__code') || document.querySelector('#step-confirmation:not(.hidden)'), null, { timeout: 30_000 });
 
@@ -164,6 +175,41 @@ export function registerBrowser(ctx) {
                 throw err;
             } finally {
                 await ctx.browserOrder.context.close();
+            }
+        });
+
+        it('balcão no navegador: cliente escolhe débito, confirma e o ticket aparece na cozinha como "Cobrar no balcão"', async () => {
+            const { page: kitchenPage } = ctx.kitchenPage;
+            const context = await browser.newContext({ viewport: VIEWPORTS.celular, timezoneId: noonTimezone(), locale: 'pt-BR' });
+            const page = await context.newPage();
+            const issues = watch(page);
+            const name = `Balcao ${Date.now()}`;
+            try {
+                // O modo online é a ÚNICA opção online e é só PIX; não há cartão online.
+                await fillCustomerOrder(page, name, { counterMethod: 'DEBIT_CARD' });
+                const url = page.url();
+                await page.click('#notes-submit');
+                await page.waitForSelector('#step-confirmation:not(.hidden)', { timeout: 20_000 });
+                assert.equal(await page.locator('.pix__code').count(), 0, 'balcão não mostra PIX Copia e Cola');
+                assert.equal(page.url(), url, 'sem redirecionamento');
+
+                const order = await ctx.db.collection('orders').findOne({ customerName: name });
+                assert.equal(order.status, 'RECEIVED');
+                assert.equal(order.paymentMode, 'AT_COUNTER');
+                assert.equal(order.paymentMethod, 'DEBIT_CARD');
+                assert.equal(await ctx.db.collection('payments').countDocuments({ order_code: order.order_code }), 0);
+
+                const ticket = kitchenPage.locator(`[data-order-code="${order.order_code}"]`);
+                await ticket.waitFor({ timeout: 10_000 });
+                assert.match(await ticket.textContent(), /Cobrar no balcão · Débito/);
+                assert.doesNotMatch(await ticket.textContent(), /Pago online/);
+                assert.deepEqual(issues.csp, []);
+            } catch (err) {
+                await shot(page, 'cliente-balcao');
+                await shot(kitchenPage, 'cozinha-balcao');
+                throw err;
+            } finally {
+                await context.close();
             }
         });
 

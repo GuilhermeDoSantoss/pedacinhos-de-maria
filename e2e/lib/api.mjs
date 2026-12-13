@@ -5,8 +5,8 @@ import { PORTS, SECRETS } from './stack.mjs';
 export const BASE = `http://127.0.0.1:${PORTS.backend}`;
 export const WS_URL = `ws://127.0.0.1:${PORTS.backend}/ws`;
 
-export async function api(path, { method = 'GET', body, token, headers = {} } = {}) {
-    const res = await fetch(`${BASE}${path}`, {
+export async function api(path, { method = 'GET', body, token, headers = {}, base = BASE } = {}) {
+    const res = await fetch(`${base}${path}`, {
         method,
         headers: {
             ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
