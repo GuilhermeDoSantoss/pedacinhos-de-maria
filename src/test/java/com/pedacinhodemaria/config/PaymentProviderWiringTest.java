@@ -85,8 +85,7 @@ class PaymentProviderWiringTest {
 
     @Test
     void theLegacyProviderStartsOnlyForQueriesAndNeverOpensTheOnlinePayment() {
-        String[] legacy = {"app.payment.provider=mercadopago", "spring.profiles.active=prod",
-                "app.mercadopago.checkout.return-url=https://pedacinho.example.com/"};
+        String[] legacy = {"app.payment.provider=mercadopago", "spring.profiles.active=prod"};
         runner.withPropertyValues(legacy).run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context).hasSingleBean(PaymentGateway.class);

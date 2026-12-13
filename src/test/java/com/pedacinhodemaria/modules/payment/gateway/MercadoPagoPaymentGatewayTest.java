@@ -17,15 +17,12 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
-import java.net.SocketTimeoutException;
 import java.net.http.HttpClient;
 import java.time.Duration;
-import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withBadRequest;
@@ -40,6 +37,7 @@ class MercadoPagoPaymentGatewayTest {
     private static final String BASE_URL = "https://api.mercadopago.com";
     private static final String TOKEN = "test-access-token";
     private static final String PAYMENT_ID = "5c1e9e2a-6b3e-4b9b-9c3a-1a2b3c4d5e6f";
+    private static final String ORDER_URL = BASE_URL + "/v1/orders/" + CheckoutProFixtures.ORDER_ID;
 
     private RestClient.Builder restClientBuilder;
     private MockRestServiceServer mockServer;
@@ -54,139 +52,134 @@ class MercadoPagoPaymentGatewayTest {
         return CheckoutProFixtures.gateway(restClientBuilder, BASE_URL, TOKEN);
     }
 
+    /**
+     * A criação por Checkout Pro foi removida: o adapter recusa sempre, como rejeição definitiva, e nenhuma
+     * requisição chega ao provedor (o servidor simulado não tem expectativa cadastrada e falharia se chamado).
+     */
     @Test
-    void enviaAuthorizationIdempotencyKeyEExternalReferenceCorretos() {
-        mockServer.expect(requestTo(BASE_URL + "/v1/orders"))
-                .andExpect(method(HttpMethod.POST))
+    void aCriacaoDeCobrancaEhSempreRecusadaSemNenhumaChamadaAoProvedor() {
+        MercadoPagoPaymentGateway gateway = buildGateway();
+
+        assertThatThrownBy(() -> gateway.createPayment(new PaymentGatewayRequest(PAYMENT_ID, new BigDecimal("42.50"))))
+                .isInstanceOf(PaymentGatewayValidationException.class)
+                .isNotInstanceOf(PaymentGatewayUnavailableException.class)
+                .hasMessageNotContaining(TOKEN);
+
+        mockServer.verify();
+    }
+
+    @Test
+    void oAdapterLegadoNuncaSeDeclaraProntoParaCriarCobrancas() {
+        MercadoPagoPaymentGateway gateway = buildGateway();
+
+        assertThat(gateway.canCreateCharges()).isFalse();
+        assertThat(gateway.unavailableReason()).isNotBlank().doesNotContain(TOKEN);
+        assertThat(gateway.providerName()).isEqualTo("MERCADOPAGO");
+    }
+
+    @Test
+    void aConsultaEnviaOTokenNoCabecalhoENuncaCriaNada() {
+        mockServer.expect(requestTo(ORDER_URL))
+                .andExpect(method(HttpMethod.GET))
                 .andExpect(header("Authorization", "Bearer " + TOKEN))
-                .andExpect(header("X-Idempotency-Key", PAYMENT_ID))
-                .andExpect(jsonPath("$.external_reference").value(PAYMENT_ID))
-                .andExpect(jsonPath("$.type").value("online"))
-                .andExpect(jsonPath("$.processing_mode").value("manual"))
-                .andExpect(jsonPath("$.payer").doesNotExist())
-                .andRespond(withSuccess(successResponseBody(), MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess(CheckoutProFixtures.json(CheckoutProFixtures.approvedPix()), MediaType.APPLICATION_JSON));
 
-        PaymentGatewayResponse response = buildGateway()
-                .createPayment(new PaymentGatewayRequest(PAYMENT_ID, new BigDecimal("42.50")));
+        PaymentGatewayStatus status = buildGateway().fetchPayment(CheckoutProFixtures.ORDER_ID);
 
-        // o código PIX é mostrado no checkout do provedor: aqui só chegam a order, o endereço e a validade
-        assertThat(response.providerTransactionId()).isEqualTo("ORD01example");
-        assertThat(response.checkoutUrl()).isEqualTo(CheckoutProFixtures.CHECKOUT_URL);
-        assertThat(response.copyPaste()).isNull();
-        assertThat(response.qrCode()).isNull();
-        assertThat(response.expiresAt()).isEqualTo(Instant.parse("2026-11-05T12:30:00Z"));
+        assertThat(status.providerTransactionId()).isEqualTo(CheckoutProFixtures.ORDER_ID);
+        mockServer.verify();
+    }
+
+    @Test
+    void corpoVazioOuIlegivelNaConsultaEhRespostaInvalida() {
+        mockServer.expect(requestTo(ORDER_URL)).andRespond(withSuccess("", MediaType.APPLICATION_JSON));
+        mockServer.expect(requestTo(ORDER_URL)).andRespond(withSuccess("<html>erro</html>", MediaType.TEXT_HTML));
+
+        assertThatThrownBy(() -> buildGateway().fetchPayment(CheckoutProFixtures.ORDER_ID))
+                .isInstanceOf(PaymentGatewayInvalidResponseException.class);
+        assertThatThrownBy(() -> buildGateway().fetchPayment(CheckoutProFixtures.ORDER_ID))
+                .isInstanceOf(PaymentGatewayInvalidResponseException.class);
         mockServer.verify();
     }
 
     @Test
     void mapeia401ParaPaymentGatewayAuthenticationException() {
-        mockServer.expect(requestTo(BASE_URL + "/v1/orders")).andRespond(withUnauthorizedRequest());
+        mockServer.expect(requestTo(ORDER_URL)).andRespond(withUnauthorizedRequest());
 
-        assertThatThrownBy(() -> buildGateway().createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
+        assertThatThrownBy(() -> buildGateway().fetchPayment(CheckoutProFixtures.ORDER_ID))
                 .isInstanceOf(PaymentGatewayAuthenticationException.class);
         mockServer.verify();
     }
 
     @Test
     void mapeia403ParaPaymentGatewayAuthenticationException() {
-        mockServer.expect(requestTo(BASE_URL + "/v1/orders")).andRespond(withStatus(HttpStatus.FORBIDDEN));
+        mockServer.expect(requestTo(ORDER_URL)).andRespond(withStatus(HttpStatus.FORBIDDEN));
 
-        assertThatThrownBy(() -> buildGateway().createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
+        assertThatThrownBy(() -> buildGateway().fetchPayment(CheckoutProFixtures.ORDER_ID))
                 .isInstanceOf(PaymentGatewayAuthenticationException.class);
         mockServer.verify();
     }
 
     @Test
     void mapeia400ParaPaymentGatewayValidationException() {
-        mockServer.expect(requestTo(BASE_URL + "/v1/orders")).andRespond(withBadRequest());
+        mockServer.expect(requestTo(ORDER_URL)).andRespond(withBadRequest());
 
-        assertThatThrownBy(() -> buildGateway().createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
+        assertThatThrownBy(() -> buildGateway().fetchPayment(CheckoutProFixtures.ORDER_ID))
                 .isInstanceOf(PaymentGatewayValidationException.class);
         mockServer.verify();
     }
 
     @Test
     void mapeia404ParaPaymentGatewayValidationException() {
-        mockServer.expect(requestTo(BASE_URL + "/v1/orders")).andRespond(withStatus(HttpStatus.NOT_FOUND));
+        mockServer.expect(requestTo(ORDER_URL)).andRespond(withStatus(HttpStatus.NOT_FOUND));
 
-        assertThatThrownBy(() -> buildGateway().createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
+        assertThatThrownBy(() -> buildGateway().fetchPayment(CheckoutProFixtures.ORDER_ID))
                 .isInstanceOf(PaymentGatewayValidationException.class);
         mockServer.verify();
     }
 
     @Test
     void mapeia422ParaPaymentGatewayValidationException() {
-        mockServer.expect(requestTo(BASE_URL + "/v1/orders")).andRespond(withStatus(HttpStatus.UNPROCESSABLE_ENTITY));
+        mockServer.expect(requestTo(ORDER_URL)).andRespond(withStatus(HttpStatus.UNPROCESSABLE_ENTITY));
 
-        assertThatThrownBy(() -> buildGateway().createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
+        assertThatThrownBy(() -> buildGateway().fetchPayment(CheckoutProFixtures.ORDER_ID))
                 .isInstanceOf(PaymentGatewayValidationException.class);
         mockServer.verify();
     }
 
-    /**
-     * 408/425 (resposta que pode não ter chegado), 423 (mesma chave de idempotência em processamento),
-     * 402 (variantes da Orders API podem devolvê-lo depois de a order existir) e 418 (4xx desconhecido):
-     * na criação nenhum deles prova que a cobrança não foi criada, então não podem virar Validation.
-     */
-    @ParameterizedTest(name = "HTTP {0} na criação é resultado ambíguo, não rejeição")
-    @ValueSource(ints = {402, 408, 418, 423, 425})
-    void status4xxNaoClassificadoNaCriacaoEhResultadoAmbiguo(int status) {
-        mockServer.expect(requestTo(BASE_URL + "/v1/orders")).andRespond(withRawStatus(status));
-
-        assertThatThrownBy(() -> buildGateway().createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
-                .isInstanceOf(PaymentGatewayUnavailableException.class)
-                .isNotInstanceOf(PaymentGatewayValidationException.class)
-                .hasMessageNotContaining(TOKEN);
-        mockServer.verify();
-    }
-
-    @ParameterizedTest(name = "HTTP {0} na criação é indisponibilidade ambígua")
+    @ParameterizedTest(name = "HTTP {0} na consulta é indisponibilidade ambígua")
     @ValueSource(ints = {500, 502, 503, 504})
     void mapeia5xxParaPaymentGatewayUnavailableException(int status) {
-        mockServer.expect(requestTo(BASE_URL + "/v1/orders")).andRespond(withRawStatus(status));
+        mockServer.expect(requestTo(ORDER_URL)).andRespond(withRawStatus(status));
 
-        assertThatThrownBy(() -> buildGateway().createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
+        assertThatThrownBy(() -> buildGateway().fetchPayment(CheckoutProFixtures.ORDER_ID))
                 .isInstanceOf(PaymentGatewayUnavailableException.class);
         mockServer.verify();
     }
 
     @Test
-    void timeoutDeLeituraSimuladoNaCriacaoEhResultadoAmbiguo() {
-        // O provedor pode ter criado a order antes de a leitura da resposta estourar o prazo.
-        mockServer.expect(requestTo(BASE_URL + "/v1/orders"))
-                .andRespond(request -> {
-                    throw new SocketTimeoutException("read timed out");
-                });
-
-        assertThatThrownBy(() -> buildGateway().createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
-                .isInstanceOf(PaymentGatewayUnavailableException.class)
-                .hasMessageNotContaining(TOKEN);
-        mockServer.verify();
-    }
-
-    @Test
     void mapeia409ParaPaymentGatewayConflictException() {
-        mockServer.expect(requestTo(BASE_URL + "/v1/orders")).andRespond(withStatus(HttpStatus.CONFLICT));
+        mockServer.expect(requestTo(ORDER_URL)).andRespond(withStatus(HttpStatus.CONFLICT));
 
-        assertThatThrownBy(() -> buildGateway().createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
+        assertThatThrownBy(() -> buildGateway().fetchPayment(CheckoutProFixtures.ORDER_ID))
                 .isInstanceOf(PaymentGatewayConflictException.class);
         mockServer.verify();
     }
 
     @Test
     void mapeia429ParaPaymentGatewayRateLimitException() {
-        mockServer.expect(requestTo(BASE_URL + "/v1/orders")).andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+        mockServer.expect(requestTo(ORDER_URL)).andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
 
-        assertThatThrownBy(() -> buildGateway().createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
+        assertThatThrownBy(() -> buildGateway().fetchPayment(CheckoutProFixtures.ORDER_ID))
                 .isInstanceOf(PaymentGatewayRateLimitException.class);
         mockServer.verify();
     }
 
     @Test
     void mapeia500ParaPaymentGatewayUnavailableException() {
-        mockServer.expect(requestTo(BASE_URL + "/v1/orders")).andRespond(withServerError());
+        mockServer.expect(requestTo(ORDER_URL)).andRespond(withServerError());
 
-        assertThatThrownBy(() -> buildGateway().createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
+        assertThatThrownBy(() -> buildGateway().fetchPayment(CheckoutProFixtures.ORDER_ID))
                 .isInstanceOf(PaymentGatewayUnavailableException.class);
         mockServer.verify();
     }
@@ -203,15 +196,15 @@ class MercadoPagoPaymentGatewayTest {
         MercadoPagoPaymentGateway gateway =
                 CheckoutProFixtures.gateway(isolatedBuilder, "http://127.0.0.1:1", TOKEN);
 
-        assertThatThrownBy(() -> gateway.createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
+        assertThatThrownBy(() -> gateway.fetchPayment(CheckoutProFixtures.ORDER_ID))
                 .isInstanceOf(PaymentGatewayUnavailableException.class);
     }
 
     @Test
     void mensagemDeErroNuncaContemOAccessToken() {
-        mockServer.expect(requestTo(BASE_URL + "/v1/orders")).andRespond(withUnauthorizedRequest());
+        mockServer.expect(requestTo(ORDER_URL)).andRespond(withUnauthorizedRequest());
 
-        assertThatThrownBy(() -> buildGateway().createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
+        assertThatThrownBy(() -> buildGateway().fetchPayment(CheckoutProFixtures.ORDER_ID))
                 .hasMessageNotContaining(TOKEN);
     }
 
@@ -228,13 +221,13 @@ class MercadoPagoPaymentGatewayTest {
             // antes da primeira requisição.
             int[] statuses = {401, 418, 500};
             for (int status : statuses) {
-                mockServer.expect(requestTo(BASE_URL + "/v1/orders"))
+                mockServer.expect(requestTo(ORDER_URL))
                         .andRespond(withRawStatus(status).body("corpo-sensivel-do-provedor"));
             }
 
             for (int i = 0; i < statuses.length; i++) {
                 assertThatThrownBy(() -> buildGateway()
-                        .createPayment(new PaymentGatewayRequest(PAYMENT_ID, BigDecimal.TEN)))
+                        .fetchPayment(CheckoutProFixtures.ORDER_ID))
                         .hasMessageNotContaining("corpo-sensivel-do-provedor");
             }
             mockServer.verify();
@@ -252,13 +245,5 @@ class MercadoPagoPaymentGatewayTest {
                     .doesNotContain("corpo-sensivel-do-provedor");
             assertThat(event.getThrowableProxy()).isNull();
         });
-    }
-
-    private String successResponseBody() {
-        java.util.Map<String, Object> order = CheckoutProFixtures.created();
-        order.put("id", "ORD01example");
-        order.put("external_reference", PAYMENT_ID);
-        order.put("total_amount", "42.50");
-        return CheckoutProFixtures.json(order);
     }
 }

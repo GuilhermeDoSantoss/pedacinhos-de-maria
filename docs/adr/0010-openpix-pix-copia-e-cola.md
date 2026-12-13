@@ -10,6 +10,9 @@ transparente do mesmo provedor exige `payer.email`.
 - `mercadopago` virou provedor **legado**: o adapter fica só para consultar, cancelar e reconciliar cobranças
   antigas. Combiná-lo com `app.payment.online.creation-enabled=true` impede a inicialização, então ele nunca cria
   cobrança nova nem redireciona ninguém. A ferramenta e o teste de sandbox do Checkout Pro foram removidos.
+  O código de criação do Checkout Pro também foi removido do adapter (requisição, URL de retorno, tipos
+  excluídos): `createPayment` recusa sempre, sem chamada HTTP, e `canCreateCharges` é sempre falso. O adapter
+  inteiro pode ser apagado quando for confirmado que não há cobrança do Mercado Pago pendente no banco.
 - Fluxo: Customer App → Spring Boot → OpenPix → webhook-lambda → SQS → consumer-lambda → Spring Boot →
   confirmação financeira → cozinha (contratos em `contracts.md`).
 - O webhook sozinho nunca confirma pagamento: ele só dispara a consulta autenticada do Spring à OpenPix, que

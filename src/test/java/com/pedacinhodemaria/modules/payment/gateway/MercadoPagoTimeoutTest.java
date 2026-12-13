@@ -16,9 +16,7 @@ import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.util.concurrent.Executors;
 
-import static com.pedacinhodemaria.modules.payment.gateway.CheckoutProFixtures.NOT_ALLOWED_TYPES;
 import static com.pedacinhodemaria.modules.payment.gateway.CheckoutProFixtures.PAYMENT_ID;
-import static com.pedacinhodemaria.modules.payment.gateway.CheckoutProFixtures.RETURN_URL;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -50,7 +48,7 @@ class MercadoPagoTimeoutTest {
         beans.registerSingleton("mercadoPagoRequestFactory", factory);
         ObjectProvider<ClientHttpRequestFactory> provider = beans.getBeanProvider(ClientHttpRequestFactory.class);
         gateway = new MercadoPagoPaymentGateway(RestClient.builder(),
-                "http://127.0.0.1:" + server.getAddress().getPort(), "token", RETURN_URL, NOT_ALLOWED_TYPES, provider);
+                "http://127.0.0.1:" + server.getAddress().getPort(), "token", provider);
     }
 
     @AfterEach
@@ -68,13 +66,14 @@ class MercadoPagoTimeoutTest {
     }
 
     @Test
-    void aProviderThatNeverRespondsEndsTheCreationAsAnAmbiguousResultWithinTheReadTimeout() {
+    void creationIsRefusedImmediatelyWithoutEverCallingTheProvider() {
         long start = System.nanoTime();
 
         assertThatThrownBy(() -> gateway.createPayment(new PaymentGatewayRequest(PAYMENT_ID, new BigDecimal("30.90"))))
-                .isInstanceOf(PaymentGatewayUnavailableException.class);
+                .isInstanceOf(PaymentGatewayValidationException.class);
 
-        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
+        // o servidor deste teste nunca responde: uma recusa em milissegundos prova que nenhuma requisição saiu
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(300));
     }
 
     @Test

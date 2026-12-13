@@ -1,7 +1,6 @@
 package com.pedacinhodemaria.modules.payment.gateway;
 
 import com.pedacinhodemaria.modules.payment.domain.PaymentEventType;
-import com.pedacinhodemaria.modules.payment.gateway.mercadopago.MercadoPagoOrderRequest;
 import com.pedacinhodemaria.modules.payment.gateway.mercadopago.MercadoPagoOrderResponse;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
@@ -12,7 +11,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.client.ClientHttpRequestFactory;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
@@ -20,35 +18,23 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.math.BigDecimal;
-import java.net.URI;
-import java.time.Duration;
-import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.time.format.DateTimeParseException;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 import java.util.function.Supplier;
-import java.util.regex.Pattern;
 
 /**
- * Adapter real de PaymentGateway para o Mercado Pago: Checkout Pro via Orders API (type=online,
- * processing_mode=manual). A criação devolve o checkout_url do Mercado Pago, para onde o cliente é
- * redirecionado e onde conclui o pagamento por PIX; o código Copia e Cola é mostrado lá, não aqui.
+ * Adapter LEGADO do Mercado Pago (Orders API), mantido somente para CONSULTAR e CANCELAR cobranças antigas.
+ *
+ * Este adapter não cria cobranças. O pagamento online do produto é o PIX Copia e Cola da OpenPix, mostrado no
+ * próprio site (ADR-0010); a criação por Checkout Pro, com redirecionamento do cliente, foi removida do código.
+ * {@link #createPayment} recusa sempre, sem nenhuma chamada HTTP, e {@link #canCreateCharges} é sempre falso:
+ * a garantia vale no próprio adapter, além da seleção de provedor (PaymentProviderSelection), que já impede
+ * autorizar a criação com este provedor.
  *
  * ATIVADO SOMENTE quando app.payment.provider=mercadopago (ver @ConditionalOnProperty abaixo; sem a propriedade
- * o gateway ativo é UnavailablePaymentGateway). Enquanto o bean não é criado, nenhum @Value deste construtor é
- * sequer avaliado: é isso que garante que o projeto sobe normalmente sem Access Token configurado.
- *
- * O objeto payer é omitido por inteiro: com ele, payer.email seria obrigatório, e o sistema não coleta nem
- * inventa dados do cliente. Os tipos de meio de pagamento listados em
- * app.mercadopago.checkout.not-allowed-types são excluídos para que sobre apenas o PIX (bank_transfer); se a
- * exclusão realmente vale é uma verificação de Sandbox (MercadoPagoCheckoutProSandboxIT), e por isso a
- * aprovação também exige que o meio de pagamento da transação creditada seja o PIX.
- *
- * A idempotência repetindo a mesma chave não prova por quanto tempo o provedor retém a chave; por isso a
- * aplicação não repete createPayment por padrão (ver PaymentCreationPolicy). Produção não foi validada nem
- * ativada.
+ * o gateway ativo é UnavailablePaymentGateway). Serve para conciliar cobranças do Mercado Pago que ainda
+ * existam no banco: a aprovação continua exigindo order processada, transação creditada por PIX, valor exato e
+ * BRL. Enquanto o bean não é criado, nenhum @Value deste construtor é sequer avaliado.
  *
  * RestClient (não WebClient/Feign/OkHttp) porque já está disponível via
  * spring-boot-starter-web, sem dependência nova — suficiente para uma
@@ -61,63 +47,23 @@ public class MercadoPagoPaymentGateway implements PaymentGateway, ChargeCreation
 
     private static final String ORDERS_PATH = "/v1/orders";
 
-    /**
-     * Menor validade que o provedor aceita para PIX online (30 min). O prazo de 5 minutos do cliente é
-     * aplicado por CreatePaymentUseCase, e a cobrança é cancelada no provedor quando esse prazo vence
-     * (cancelPayment); esta validade só limita a vida da cobrança se o cancelamento falhar.
-     */
-    private static final Duration REQUESTED_EXPIRATION = Duration.ofMinutes(30);
-
-    /**
-     * Tipos que a configuração SEMPRE precisa excluir para o checkout não oferecer outros meios além do PIX:
-     * cartões, boleto, saldo em conta e carteiras digitais (wallet; digital_wallet não é um valor válido). Outros
-     * tipos da conta, listados por GET /v1/payment_methods, entram por configuração depois da conferência no
-     * Sandbox. bank_transfer, que carrega o PIX, nunca pode ser excluído.
-     */
-    private static final List<String> REQUIRED_EXCLUDED_TYPES =
-            List.of("credit_card", "debit_card", "ticket", "account_money", "wallet");
-    /** Literal de compilação (@Value só aceita constante); mantenha igual a REQUIRED_EXCLUDED_TYPES. */
-    private static final String DEFAULT_NOT_ALLOWED_TYPES = "credit_card,debit_card,ticket,account_money,wallet";
-    private static final Pattern METHOD_TOKEN = Pattern.compile("[a-z][a-z0-9_]*");
-    private static final String CHECKOUT_ITEM_TITLE = "Pedido Pedacinho de Maria";
+    private static final String CREATION_REMOVED =
+            "O Mercado Pago não cria cobranças: disponível somente para consulta de cobranças antigas";
     private static final String EXPECTED_CURRENCY = "BRL";
     private static final String PIX_METHOD_ID = "pix";
     private static final String PIX_METHOD_TYPE = "bank_transfer";
-    private static final List<String> TRUSTED_CHECKOUT_DOMAINS = List.of("mercadopago.com.br", "mercadopago.com");
-
     private final RestClient restClient;
     private final String accessToken;
-    private final String returnUrl;
-    private final List<String> notAllowedTypes;
-    private final List<String> notAllowedIds;
 
     public MercadoPagoPaymentGateway(RestClient.Builder restClientBuilder, String baseUrl, String accessToken) {
-        this(restClientBuilder, baseUrl, accessToken, "", DEFAULT_NOT_ALLOWED_TYPES, null);
-    }
-
-    public MercadoPagoPaymentGateway(RestClient.Builder restClientBuilder, String baseUrl, String accessToken,
-                                     String returnUrl, String notAllowedTypes) {
-        this(restClientBuilder, baseUrl, accessToken, returnUrl, notAllowedTypes, null);
-    }
-
-    public MercadoPagoPaymentGateway(RestClient.Builder restClientBuilder, String baseUrl, String accessToken,
-                                     String returnUrl, String notAllowedTypes,
-                                     ObjectProvider<ClientHttpRequestFactory> requestFactory) {
-        this(restClientBuilder, baseUrl, accessToken, returnUrl, notAllowedTypes, "", requestFactory);
+        this(restClientBuilder, baseUrl, accessToken, null);
     }
 
     @Autowired
     public MercadoPagoPaymentGateway(RestClient.Builder restClientBuilder,
                                       @Value("${app.mercadopago.base-url}") String baseUrl,
                                       @Value("${app.mercadopago.access-token}") String accessToken,
-                                      @Value("${app.mercadopago.checkout.return-url:}") String returnUrl,
-                                      @Value("${app.mercadopago.checkout.not-allowed-types:" + DEFAULT_NOT_ALLOWED_TYPES + "}")
-                                      String notAllowedTypes,
-                                      @Value("${app.mercadopago.checkout.not-allowed-ids:}") String notAllowedIds,
                                       @Qualifier("mercadoPagoRequestFactory") ObjectProvider<ClientHttpRequestFactory> requestFactory) {
-        this.returnUrl = returnUrl == null ? "" : returnUrl.strip();
-        this.notAllowedTypes = MercadoPagoOrderRequest.parseTypes(notAllowedTypes);
-        this.notAllowedIds = MercadoPagoOrderRequest.parseTypes(notAllowedIds);
         ClientHttpRequestFactory factory = requestFactory == null ? null : requestFactory.getIfAvailable();
         if (factory != null) {
             restClientBuilder.requestFactory(factory);
@@ -137,24 +83,13 @@ public class MercadoPagoPaymentGateway implements PaymentGateway, ChargeCreation
         }
     }
 
+    /**
+     * Sempre recusa, sem falar com o provedor: cobranças novas são criadas somente pela OpenPix. A recusa é uma
+     * rejeição definitiva (nenhuma cobrança pode ter sido criada), não um resultado ambíguo.
+     */
     @Override
     public PaymentGatewayResponse createPayment(PaymentGatewayRequest request) {
-        if (checkoutConfigurationProblem() != null) {
-            throw new PaymentGatewayValidationException("Checkout do Mercado Pago não configurado");
-        }
-        MercadoPagoOrderRequest body = MercadoPagoOrderRequest.forCheckoutPro(
-                request.paymentId(), request.amount(), REQUESTED_EXPIRATION, CHECKOUT_ITEM_TITLE, returnUrl,
-                notAllowedTypes, notAllowedIds);
-
-        MercadoPagoOrderResponse response = send(() -> restClient.post()
-                .uri(ORDERS_PATH)
-                .header("Authorization", "Bearer " + accessToken)
-                .header("X-Idempotency-Key", request.paymentId())
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(body)
-                .retrieve()
-                .body(MercadoPagoOrderResponse.class));
-        return toGatewayResponse(response, request);
+        throw new PaymentGatewayValidationException(CREATION_REMOVED);
     }
 
     @Override
@@ -193,64 +128,16 @@ public class MercadoPagoPaymentGateway implements PaymentGateway, ChargeCreation
     }
 
     /**
-     * Pronto para criar cobranças quando há token, uma URL de retorno https para o Customer App e uma lista de
-     * tipos excluídos que nunca remove bank_transfer (o PIX). Isso não prova que a restrição vale no provedor:
-     * essa prova é do teste de Sandbox, e quem autoriza vender é app.payment.online.creation-enabled.
+     * Nunca está pronto para criar cobranças: este adapter só consulta e cancela cobranças antigas.
      */
     @Override
     public boolean canCreateCharges() {
-        return unavailableReason() == null;
+        return false;
     }
 
     @Override
     public String unavailableReason() {
-        if (isBlank(accessToken)) {
-            return "Token do Mercado Pago não configurado";
-        }
-        return checkoutConfigurationProblem();
-    }
-
-    /** O que impede o checkout de ser enviado ao provedor com segurança; null quando a configuração está completa. */
-    private String checkoutConfigurationProblem() {
-        if (!isValidReturnUrl(returnUrl)) {
-            return "URL de retorno do checkout (app.mercadopago.checkout.return-url) ausente ou fora de https";
-        }
-        return restrictionsProblem();
-    }
-
-    private String restrictionsProblem() {
-        if (notAllowedTypes.isEmpty()) {
-            return "Nenhum tipo de meio de pagamento excluído: o checkout ofereceria outros meios além do PIX";
-        }
-        if (notAllowedTypes.contains("digital_wallet")) {
-            return "Tipo digital_wallet inválido: carteiras digitais são excluídas com o tipo wallet";
-        }
-        if (!notAllowedTypes.stream().allMatch(type -> METHOD_TOKEN.matcher(type).matches())
-                || !notAllowedIds.stream().allMatch(id -> METHOD_TOKEN.matcher(id).matches())) {
-            return "Tipo ou id de meio de pagamento excluído com formato inválido";
-        }
-        if (notAllowedTypes.contains(PIX_METHOD_TYPE) || notAllowedTypes.contains(PIX_METHOD_ID)
-                || notAllowedIds.contains(PIX_METHOD_ID)) {
-            return "O PIX (tipo bank_transfer, id pix) não pode ser excluído";
-        }
-        List<String> missing = REQUIRED_EXCLUDED_TYPES.stream().filter(type -> !notAllowedTypes.contains(type)).toList();
-        if (!missing.isEmpty()) {
-            return "Faltam tipos obrigatórios na exclusão de meios de pagamento: " + String.join(", ", missing);
-        }
-        return null;
-    }
-
-    private static boolean isValidReturnUrl(String url) {
-        if (isBlank(url)) {
-            return false;
-        }
-        try {
-            URI uri = URI.create(url);
-            return "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null
-                    && uri.getUserInfo() == null && uri.getFragment() == null;
-        } catch (IllegalArgumentException ex) {
-            return false;
-        }
+        return CREATION_REMOVED;
     }
 
     private <T> T send(Supplier<T> call) {
@@ -341,71 +228,6 @@ public class MercadoPagoPaymentGateway implements PaymentGateway, ChargeCreation
             return PaymentEventType.PAYMENT_FAILED;
         }
         return PaymentEventType.PROVIDER_ACCEPTED;
-    }
-
-    /**
-     * Mapeamento para o contrato do port: o cliente é levado ao checkout_url, então a resposta só carrega a order,
-     * o endereço do checkout e a validade. A criação confere que a order devolvida é a que foi pedida (referência,
-     * valor e BRL) e que o endereço é https de um domínio do Mercado Pago. A validade vem do provedor; sem ela, ou
-     * ilegível, a resposta é rejeitada em vez de cair em um relógio local, que seria uma segunda fonte de verdade.
-     */
-    private PaymentGatewayResponse toGatewayResponse(MercadoPagoOrderResponse response, PaymentGatewayRequest request) {
-        if (response == null || isBlank(response.id())) {
-            throw invalidResponse("order sem id");
-        }
-        if (!isTrustedCheckoutUrl(response.checkoutUrl())) {
-            throw invalidResponse("checkout_url ausente ou fora do domínio do Mercado Pago");
-        }
-        if (!request.paymentId().equals(response.externalReference())) {
-            throw invalidResponse("external_reference diferente do solicitado");
-        }
-        if (request.amount().compareTo(parseAmount(response.totalAmount())) != 0) {
-            throw invalidResponse("total_amount diferente do solicitado");
-        }
-        if (response.currency() != null && !EXPECTED_CURRENCY.equals(response.currency())) {
-            throw invalidResponse("moeda diferente de BRL");
-        }
-        return new PaymentGatewayResponse(response.id(), null, null, expiration(response), response.checkoutUrl());
-    }
-
-    /** O checkout_url é entregue ao cliente para redirecionamento: só https e só domínios do Mercado Pago. */
-    private static boolean isTrustedCheckoutUrl(String url) {
-        if (isBlank(url)) {
-            return false;
-        }
-        try {
-            URI uri = URI.create(url);
-            String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
-            boolean trustedHost = TRUSTED_CHECKOUT_DOMAINS.stream()
-                    .anyMatch(domain -> host.equals(domain) || host.endsWith("." + domain));
-            return "https".equalsIgnoreCase(uri.getScheme()) && trustedHost && uri.getUserInfo() == null
-                    && (uri.getPort() == -1 || uri.getPort() == 443);
-        } catch (IllegalArgumentException ex) {
-            return false;
-        }
-    }
-
-    private BigDecimal parseAmount(String value) {
-        if (isBlank(value)) {
-            throw invalidResponse("total_amount ausente");
-        }
-        try {
-            return new BigDecimal(value);
-        } catch (NumberFormatException ex) {
-            throw invalidResponse("total_amount ilegível");
-        }
-    }
-
-    /** Validade da order: created_date mais a duração ISO-8601 de expiration_time. */
-    private Instant expiration(MercadoPagoOrderResponse response) {
-        if (isBlank(response.createdDate()) || isBlank(response.expirationTime())) {
-            throw invalidResponse("sem created_date ou expiration_time");
-        }
-        try {
-            return OffsetDateTime.parse(response.createdDate()).toInstant().plus(Duration.parse(response.expirationTime()));
-        } catch (DateTimeParseException ex) {
-            throw invalidResponse("created_date ou expiration_time fora do formato ISO-8601");
-        }
     }
 
     private PaymentGatewayInvalidResponseException invalidResponse(String reason) {

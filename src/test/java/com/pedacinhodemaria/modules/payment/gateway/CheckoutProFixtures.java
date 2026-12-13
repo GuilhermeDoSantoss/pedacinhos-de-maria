@@ -8,11 +8,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Respostas e construção do gateway para os testes do Checkout Pro via Orders API. */
+/** Respostas da Orders API e construção do adapter legado do Mercado Pago (somente consulta e cancelamento). */
 public final class CheckoutProFixtures {
 
-    public static final String RETURN_URL = "https://pedacinho.example.com/";
-    public static final String NOT_ALLOWED_TYPES = "credit_card,debit_card,ticket,account_money,wallet";
     public static final String CHECKOUT_URL = "https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=123-abc";
     public static final String ORDER_ID = "ORD01K371WBFDS4MD9JG0K8ZMECBE";
     public static final String PAYMENT_ID = "5c1e9e2a-6b3e-4b9b-9c3a-1a2b3c4d5e6f";
@@ -23,7 +21,7 @@ public final class CheckoutProFixtures {
     }
 
     public static MercadoPagoPaymentGateway gateway(RestClient.Builder builder, String baseUrl, String token) {
-        return new MercadoPagoPaymentGateway(builder, baseUrl, token, RETURN_URL, NOT_ALLOWED_TYPES);
+        return new MercadoPagoPaymentGateway(builder, baseUrl, token);
     }
 
     /** Resposta de criação com tudo o que o adapter exige; cada teste sobrescreve só o campo que quer quebrar. */
