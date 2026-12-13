@@ -146,4 +146,48 @@ class FixedWindowRateLimiterTest {
         assertThatThrownBy(() -> new FixedWindowRateLimiter(1, Duration.ofSeconds(1), 0, clock))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void chaveReservadaGanhaJanelaPropriaComOMapaCheioEOOverflowEsgotado() {
+        FixedWindowRateLimiter limiter = new FixedWindowRateLimiter(2, Duration.ofSeconds(60), 3, 4, 1, clock);
+        for (int i = 0; i < 3; i++) {
+            limiter.tryAcquire("spray" + i);                        // enche o mapa geral
+        }
+        for (int i = 0; i < 4; i++) {
+            limiter.tryAcquire("overflow" + i);                     // esgota o balde de overflow
+        }
+
+        assertThat(limiter.tryAcquire("comum").allowed()).as("chave comum cai no overflow esgotado").isFalse();
+        assertThat(limiter.tryAcquire("conhecida", true).allowed()).isTrue();
+        assertThat(limiter.tryAcquire("conhecida", true).allowed()).isTrue();
+        assertThat(limiter.tryAcquire("conhecida", true).allowed()).as("continua sujeita ao próprio limite").isFalse();
+        assertThat(limiter.trackedKeys()).isEqualTo(4);
+    }
+
+    @Test
+    void vagasReservadasSaoLimitadas() {
+        FixedWindowRateLimiter limiter = new FixedWindowRateLimiter(2, Duration.ofSeconds(60), 1, 1, 1, clock);
+        limiter.tryAcquire("spray");
+        limiter.tryAcquire("overflow");
+
+        assertThat(limiter.tryAcquire("conhecida-1", true).allowed()).isTrue();
+        assertThat(limiter.tryAcquire("conhecida-2", true).allowed()).as("sem vaga reservada livre: overflow esgotado").isFalse();
+        assertThat(limiter.trackedKeys()).isEqualTo(2);
+    }
+
+    @Test
+    void marcarAChaveComoReservadaNaoZeraNemDuplicaAJanela() {
+        FixedWindowRateLimiter limiter = new FixedWindowRateLimiter(2, Duration.ofSeconds(60), 10, 20, 5, clock);
+
+        assertThat(limiter.tryAcquire("k").allowed()).isTrue();
+        assertThat(limiter.tryAcquire("k", true).allowed()).isTrue();
+        assertThat(limiter.tryAcquire("k", true).allowed()).isFalse();
+        assertThat(limiter.tryAcquire("k").allowed()).isFalse();
+    }
+
+    @Test
+    void recusaVagasReservadasNegativas() {
+        assertThatThrownBy(() -> new FixedWindowRateLimiter(1, Duration.ofSeconds(1), 1, 1, -1, clock))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }
