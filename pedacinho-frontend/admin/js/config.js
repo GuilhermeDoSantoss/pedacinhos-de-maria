@@ -17,6 +17,9 @@
  */
 const PRODUCTION_HOSTNAMES = ['pedacinho-admin.onrender.com'];
 const PRODUCTION_BACKEND_HOST = 'pedacinho-de-maria.onrender.com';
+// Homologação: outro Static Site, outro backend e outro banco. Nunca se mistura com produção.
+const HOMOLOGATION_HOSTNAMES = ['pedacinho-admin-hml.onrender.com'];
+const HOMOLOGATION_BACKEND_HOST = 'pedacinho-backend-hml.onrender.com';
 const LOOPBACK_HOSTNAMES = ['localhost', '127.0.0.1', '0.0.0.0', '[::1]'];
 const DEV_BACKEND_PORT = 8080;
 
@@ -35,6 +38,9 @@ export function resolveBackend(hostname) {
     const host = String(hostname ?? '').toLowerCase();
     if (PRODUCTION_HOSTNAMES.includes(host)) {
         return { environment: 'production', API_BASE_URL: `https://${PRODUCTION_BACKEND_HOST}/api/v1` };
+    }
+    if (HOMOLOGATION_HOSTNAMES.includes(host)) {
+        return { environment: 'homologation', API_BASE_URL: `https://${HOMOLOGATION_BACKEND_HOST}/api/v1` };
     }
     const devHost = LOOPBACK_HOSTNAMES.includes(host) ? 'localhost' : (isPrivateNetworkHostname(host) ? host : null);
     if (devHost) {
