@@ -1,4 +1,7 @@
-# Homologação E2E (Fase 6) e Go-live (Fase 7) — preparação
+# Homologação E2E (Fase 6) e Go-live (Fase 7) — preparação (HISTÓRICO)
+
+> Substituído por `FINALIZACAO-PROJETO.md` (13/12/2026), que corrige pontos deste rascunho: `APP_WHATSAPP_ENABLED`,
+> `APP_PAYMENT_RECOVERY_ENABLED`, papel do usuário do Atlas, ambiente de homologação e verificações automatizadas.
 
 Documento de preparação. **Nada aqui foi executado contra provedores reais.** As fases só começam depois do gate da
 Fase 1 (PR #1 aprovada e com merge autorizado, credencial do Atlas rotacionada).
