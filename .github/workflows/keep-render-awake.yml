@@ -13,6 +13,9 @@ on:
 
   workflow_dispatch:
 
+# Só faz GET público no backend: nenhum acesso ao repositório nem a segredos.
+permissions: {}
+
 jobs:
   keep-alive:
     runs-on: ubuntu-latest

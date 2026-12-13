@@ -1,10 +1,9 @@
 # Blueprint do Render (https://render.com/docs/blueprint-spec).
 #
 # Uso: Render Dashboard → New → Blueprint → aponte para este repositório.
-# O "Root Directory" do serviço precisa ser configurado como
-# "pedacinho-backend" no dashboard do Render, já que o Dockerfile vive
-# dentro dessa pasta, não na raiz do repositório (o projeto tem 3 pastas
-# irmãs: backend + 2 frontends estáticos).
+# O Dockerfile e o pom.xml ficam na RAIZ do repositório: o "Root Directory"
+# do serviço no Render deve ficar vazio (raiz). Não existe pasta
+# "pedacinho-backend"; os frontends estáticos ficam em pedacinho-frontend/.
 #
 # Variáveis marcadas com "sync: false" precisam ser preenchidas manualmente
 # no dashboard do Render (segredos reais — Atlas URI, origens de CORS de
