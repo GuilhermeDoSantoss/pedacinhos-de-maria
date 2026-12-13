@@ -343,6 +343,8 @@ class WhatsAppWebhookMongoIntegrationTest {
 
         assertThat(raw(a).get("deliveryStatus")).isEqualTo("DELIVERED");
         assertThat(raw(b).get("deliveryStatus")).isEqualTo("READ");
-        assertThat(optOuts.isOptedOut("2198887777")).isTrue();
+        // chave = DDD + 8 últimos dígitos de 5521988887777 (ver WhatsAppPhoneKey)
+        assertThat(optOuts.isOptedOut("2188887777")).isTrue();
+        assertThat(template.getCollection("whatsapp_opt_outs").countDocuments(new Document("_id", "2188887777"))).isEqualTo(1L);
     }
 }

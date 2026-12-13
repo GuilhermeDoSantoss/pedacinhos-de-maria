@@ -69,4 +69,12 @@ class WhatsAppPhoneKeyTest {
         assertThat(WhatsAppPhoneKey.fromWaId("5521999998888777")).isNull();
         assertThat(WhatsAppPhoneKey.fromWaId("351912345678")).isNull();
     }
+
+    /** Mesmo número do lote misto de WhatsAppWebhookMongoIntegrationTest, que só roda com MongoDB (CI). */
+    @Test
+    void theNinthDigitIsDroppedEvenWhenTheNumberStartsWithNineEight() {
+        assertThat(WhatsAppPhoneKey.fromWaId("5521988887777")).isEqualTo("2188887777");
+        assertThat(WhatsAppPhoneKey.fromNational("21988887777")).isEqualTo("2188887777");
+        assertThat(WhatsAppPhoneKey.fromWaId("5521988887777")).isNotEqualTo("2198887777");
+    }
 }
