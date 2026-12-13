@@ -4,7 +4,7 @@ import { createOrder, fetchOrder, fetchPayment, ApiRequestError } from '../api/o
 import { fetchSideDishes, fetchDrinks, fetchExtras } from '../api/menuApi.js';
 import { renderSideDishes, renderDrinks, renderExtras } from './menuRenderer.js';
 import { renderConfirmation } from './confirmationView.js';
-import { startPixPayment } from './pixPayment.js';
+import { startPixPayment } from '../components/pixPayment.js';
 
 /**
  * Estado do pedido em construção. `extras` e `drinks` são Map<id, objeto>
