@@ -35,7 +35,8 @@ Legenda de evidência:
 
 ## B. Corrigido nesta rodada
 
-Cinco commits locais sobre `37d5bc0`, ainda **não publicados**.
+Cinco commits sobre `37d5bc0`, publicados em `integration/c2-clean` (head `344216a`); CI verde nas execuções
+49097230472 e 49097236468, com os 61 testes MongoDB e o smoke HTTP.
 
 | Commit | Problema confirmado | Correção |
 |---|---|---|
@@ -67,8 +68,10 @@ Resultados locais depois das correções:
 | Smoke do Customer App em Chrome headless (backend simulado) | 19 de 19 |
 | Spring Boot em perfil `prod`, banco inalcançável | contexto e Tomcat sobem; falha apenas na conexão com o banco |
 
-Pendente de CI para estes commits: os 61 testes MongoDB (57 anteriores e 4 novos de
-`OrderIdempotencyMongoIntegrationTest`) e o smoke HTTP com banco real. Não rodam na máquina de desenvolvimento.
+Os 61 testes MongoDB (57 anteriores e 4 novos de `OrderIdempotencyMongoIntegrationTest`) e o smoke HTTP passaram no CI.
+
+A auditoria de segurança da Fase 1 (PR #2, sobre `integration/c2-clean`) está em
+`docs/security/auditoria-fase1-2026-12-13.md`.
 
 ## C. Depende de homologação externa
 
@@ -103,8 +106,8 @@ Pendente de CI para estes commits: os 61 testes MongoDB (57 anteriores e 4 novos
 
 1. **Trocar a senha do usuário do MongoDB Atlas.** Quatro commits antigos da `master` remota contêm a URI com
    usuário e senha. A senha continua no histórico mesmo depois de removida do arquivo.
-2. Publicar os cinco commits desta rodada em `integration/c2-clean` e aguardar os três jobs do CI.
-3. Fazer o merge do PR #1 na `master` no modo "Create a merge commit".
+2. Merge da PR #2 em `integration/c2-clean` (atualiza a PR #1) e aguardar os três jobs do CI na PR #1.
+3. Fazer o merge da PR #1 na `master` no modo "Create a merge commit".
 4. Render, backend: `SPRING_PROFILES_ACTIVE=prod`, `MONGODB_URI`, `JWT_SECRET`, `PAYMENT_EVENTS_HMAC_SECRET`
    (o mesmo valor do parâmetro `ConsumerSpringHmacSecret`) e `CORS_ALLOWED_ORIGINS` com as origens do Customer
    App, da Kitchen e do Admin.

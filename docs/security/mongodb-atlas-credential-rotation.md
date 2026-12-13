@@ -35,7 +35,8 @@ clones antigos continuam com o valor. A ação obrigatória é **rotacionar e re
    fixo); se o plano permitir, restringir aos IPs de saída do Render.
 3. **Project → Activity Feed / Database Access History**: verificar acessos com o usuário antigo desde 25/07/2026 (data
    do primeiro commit com a URI). Acesso de origem desconhecida = incidente: preservar os logs antes de revogar.
-4. Depois da validação (seção 4): **apagar** o usuário antigo (não apenas trocar a senha).
+4. Depois da validação (seção 4) **e da aprovação explícita da proprietária**: apagar o usuário antigo (não apenas
+   trocar a senha).
 
 ## 4. Procedimento (janela recomendada: fora do horário do restaurante)
 
@@ -46,7 +47,7 @@ clones antigos continuam com o valor. A ação obrigatória é **rotacionar e re
 | 2 | Testar a URI nova fora da produção: `mongosh "<URI nova>" --eval 'db.runCommand({ping:1})'` numa máquina autorizada. | Resposta `{ ok: 1 }`. | Corrigir permissões do usuário novo. |
 | 3 | Render → `pedacinho-backend` → Environment: trocar `MONGODB_URI` pela URI nova e salvar (gera deploy). | Logs: `STARTUP_MONGO_INDEXES`; `GET /actuator/health` = `UP`; `GET /api/v1/menu` = 200; login da cozinha funciona. | Restaurar a URI antiga no painel (usuário antigo ainda existe) ou "Rollback" para o deploy do passo 0. |
 | 4 | Observar 30 minutos: pedidos de teste no balcão, painel da cozinha recebendo via WebSocket. | Sem `MongoSecurityException` / `Authentication failed` nos logs. | Igual ao passo 3. |
-| 5 | Apagar o usuário antigo no Atlas. | — | Não há rollback: só executar após o passo 4 estável. |
+| 5 | **Gate de aprovação:** registrar a evidência dos passos 3–4 e obter aprovação explícita. Só então apagar o usuário antigo no Atlas. | Aprovação registrada | Não há rollback: só executar após o passo 4 estável e aprovado. |
 | 6 | Verificar a revogação: `mongosh "<URI antiga>" --eval 'db.runCommand({ping:1})'`. | Deve falhar com `Authentication failed`. | — |
 | 7 | Avisar quem desenvolve para atualizar o `.env` local. | — | — |
 
@@ -58,3 +59,45 @@ clones antigos continuam com o valor. A ação obrigatória é **rotacionar e re
   em repositório público). Requer permissão de administração do repositório.
 - Opcional, após a rotação: reescrever o histórico para remover a URI antiga. Só tem valor cosmético depois da
   revogação e exige force-push na `master` e reclonagem por todos; não recomendado agora.
+
+## 6. Checklist operacional (executar na interface do Atlas e do Render)
+
+Nenhum valor de senha ou connection string deve ser colado em chat, issue, PR ou log. Os valores vivem só no Atlas, no
+gerenciador de senhas da proprietária e no painel do Render.
+
+**Preparação**
+- [ ] Anotar o ID do deploy ativo do `pedacinho-backend` no Render (Events → deploy atual).
+- [ ] Escolher a janela fora do horário do restaurante.
+
+**Atlas — novo usuário**
+- [ ] Database Access → Add New Database User → Password; nome novo (diferente do atual).
+- [ ] Autogenerate Secure Password; copiar só para o gerenciador de senhas.
+- [ ] Built-in role: nenhum privilégio de admin. Specific privileges: `readWrite` no banco da aplicação.
+- [ ] Add User. Aguardar o status "Active" (alguns segundos).
+- [ ] Activity Feed: exportar ou anotar acessos do usuário antigo desde 25/07/2026. Origem desconhecida = incidente.
+- [ ] Network Access: registrar se existe `0.0.0.0/0`.
+
+**Validação fora da produção**
+- [ ] Numa máquina autorizada: `mongosh "<URI nova>" --eval 'db.runCommand({ping:1})'` → `{ ok: 1 }`.
+
+**Render — troca**
+- [ ] `pedacinho-backend` → Environment → editar `MONGODB_URI` → colar a URI nova → Save (dispara deploy).
+- [ ] Logs do deploy: `STARTUP_MONGO_INDEXES` presente e nenhum `Authentication failed`.
+- [ ] `curl -fsS https://pedacinho-de-maria.onrender.com/actuator/health` → `UP`.
+- [ ] `/api/v1/menu` → 200; login da cozinha funciona; um pedido de balcão de teste aparece na cozinha.
+- [ ] Observar 30 minutos sem erro de autenticação no banco.
+
+**Gate — aprovação antes de revogar**
+- [ ] Registrar: horário da troca, ID do deploy novo, resultado do health e do pedido de teste.
+- [ ] **Aprovação explícita da proprietária para apagar o usuário antigo.** Sem ela, o usuário antigo continua ativo
+      (risco aceito temporariamente).
+
+**Revogação (somente após aprovação)**
+- [ ] Atlas → Database Access → usuário antigo → Delete.
+- [ ] `mongosh "<URI antiga>" --eval 'db.runCommand({ping:1})'` → deve falhar com `Authentication failed`.
+- [ ] Backend continua `UP` depois da revogação (confirma que não usava o usuário antigo).
+- [ ] Avisar quem desenvolve para atualizar o `.env` local.
+
+**Rollback (antes da revogação)**
+- [ ] Render → Environment → restaurar a URI antiga, ou Render → Rollback para o deploy anotado na preparação.
+
