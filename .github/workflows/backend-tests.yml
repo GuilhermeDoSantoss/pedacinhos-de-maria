@@ -14,11 +14,28 @@ name: Backend Tests (MongoDB descartável)
 # O Maven devolve sucesso mesmo quando um teste não roda ou se declara ignorado, então cada job termina com
 # scripts/ci-verify-reports.py: falha se o relatório do teste esperado não existir, tiver 0 testes, falhas,
 # erros, testes ignorados, ou se o log do driver citar qualquer servidor diferente de 127.0.0.1.
+#
+# A suite-completa termina com um smoke HTTP real: o jar do backend sobe contra o MESMO MongoDB descartável do job,
+# sem provedor de pagamento, e endpoints públicos são consultados em 127.0.0.1.
+#
+# Terceiro job, "frontends-e-lambdas": as suítes JavaScript e TypeScript que já existem no repositório (Customer App,
+# Kitchen Dashboard, Admin, Landing Page, webhook-lambda e consumer-lambda). Só testa: não usa MongoDB, segredos, AWS
+# nem rede além do registro do npm, e não publica nada. Cada suíte é um passo próprio: a falha de qualquer uma
+# reprova o job. O "node --test" devolve sucesso quando o padrão de arquivos não encontra nenhum teste, então as
+# quatro suítes de frontend passam por um verificador que também reprova a suíte sem nenhum teste aprovado.
+# Quarto job, "infra": valida infra/template.yaml (cfn-lint e sam validate --lint), roda o sam build e um smoke dos
+# pacotes gerados (scripts/infra/smoke-sam-handlers.mjs). Não usa credenciais da AWS e nunca executa sam deploy.
+#
+# Quinto job, "e2e-local": e2e/README.md. Backend real (jar), MongoDB e ElasticMQ (SQS) descartáveis como serviços do
+# job, Lambdas reais, OpenPix e Meta SIMULADAS e Chromium headless. Nenhuma chamada a provedor real, nenhum segredo:
+# todos os segredos da execução são gerados pela própria suíte. Logs e capturas de tela ficam como artefato.
+# Gatilhos: além de master e de pull requests, o push da branch de integração também executa os Quality Gates
+# (o projeto valida essa branch sem abrir pull request). Só testa; nenhum gatilho publica ou faz deploy.
 on:
   workflow_dispatch:
   pull_request:
   push:
-    branches: [master]
+    branches: [master, integration/c2-clean]
 
 permissions:
   contents: read
@@ -55,10 +72,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -82,32 +99,317 @@ jobs:
         shell: bash
         run: python3 scripts/ci-verify-reports.py ${{ matrix.verify_args }} | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # Os testes MongoDB do WhatsApp (@Tag mongo-integration) rodam dentro da suite-completa, que já libera a tag e
+      # fornece o MongoDB descartável. O Maven devolve sucesso mesmo sem executá-los, então este passo reprova se, para
+      # QUALQUER uma das classes, o relatório não existir, o total diferir do esperado (19, 10 e 13), houver falhas, erros ou
+      # ignorados, ou o log citar servidor fora de 127.0.0.1. Todas são sempre verificadas, para o resumo mostrar todas.
+      # Ao acrescentar ou remover um teste nessas classes, atualize o número aqui.
+      - name: Verificar que os testes MongoDB do WhatsApp executaram de fato
+        if: matrix.suite == 'suite-completa'
+        shell: bash
+        run: |
+          status=0
+          python3 scripts/ci-verify-reports.py --class ReadyNotificationMongoIntegrationTest --expect-tests 19 | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          python3 scripts/ci-verify-reports.py --class WhatsAppWebhookMongoIntegrationTest --expect-tests 10 | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          python3 scripts/ci-verify-reports.py --class ReadyNotificationRetentionMongoIntegrationTest --expect-tests 13 | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          python3 scripts/ci-verify-reports.py --class OrderIdempotencyMongoIntegrationTest --expect-tests 4 | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          exit "$status"
+
+      # Smoke HTTP REAL: empacota o backend, sobe o jar contra o MongoDB descartável deste job e consulta endpoints
+      # públicos. As variáveis existem só no processo do backend: banco em 127.0.0.1 (pt_test_*), dois segredos
+      # aleatórios gerados aqui e nunca impressos e NENHUM provedor de pagamento. Nada externo é chamado.
+      # O processo sobe nas MESMAS condições do serviço no Render (perfil prod e a variável RENDER presente), que são
+      # as que recusam o gateway simulado: um padrão de configuração que impeça o deploy falha aqui primeiro.
+      # Só conta como pronto quando a API responde 200 (antes do aquecimento ela responde 503 de propósito).
+      - name: Smoke HTTP com MongoDB descartável
+        if: matrix.suite == 'suite-completa'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mvn -B -ntp -q -DskipTests package
+          jar="$(ls target/pedacinho-backend-*.jar | head -n 1)"
+          log=target/http-smoke.log
+          base=http://127.0.0.1:18080
+
+          env -u PAYMENT_PROVIDER -u APP_PAYMENT_PROVIDER -u APP_PAYMENT_ONLINE_CREATION_ENABLED \
+              -u APP_PAYMENT_SIMULATION_ALLOWED -u APP_OPENPIX_APP_ID -u APP_OPENPIX_BASE_URL \
+              SPRING_PROFILES_ACTIVE=prod RENDER=true PORT=18080 \
+              MONGODB_URI=mongodb://127.0.0.1:27017/pt_test_http_smoke \
+              JWT_SECRET="$(openssl rand -hex 48)" \
+              PAYMENT_EVENTS_HMAC_SECRET="$(openssl rand -hex 48)" \
+              java -jar "$jar" > "$log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+
+          fail() {
+            echo "::error::$1"
+            echo "--- últimas linhas do log do backend ---"
+            tail -n 80 "$log" || true
+            exit 1
+          }
+
+          ready=0
+          for attempt in $(seq 1 60); do
+            kill -0 "$pid" 2>/dev/null || fail "o backend encerrou antes de ficar pronto"
+            code="$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$base/api/v1/payments/availability" || true)"
+            if [ "$code" = 200 ]; then ready=1; break; fi
+            sleep 2
+          done
+          [ "$ready" = 1 ] || fail "o backend não ficou pronto em 120 s"
+
+          health="$(curl -fsS -m 10 "$base/actuator/health")" || fail "GET /actuator/health falhou"
+          echo "$health" | grep -Eq '"status" *: *"UP"' || fail "health não está UP: $health"
+
+          availability="$(curl -fsS -m 10 "$base/api/v1/payments/availability")" || fail "consulta de disponibilidade falhou"
+          echo "$availability" | grep -Eq '"onlineAvailable" *: *false' \
+            || fail "o pagamento online deveria estar indisponível por padrão: $availability"
+
+          menu="$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$base/api/v1/menu")"
+          [ "$menu" = 200 ] || fail "GET /api/v1/menu respondeu $menu"
+
+          kitchen="$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$base/api/v1/kitchen/orders")"
+          [ "$kitchen" = 401 ] || fail "rota da cozinha sem token deveria responder 401, respondeu $kitchen"
+
+          grep -q 'PAYMENT_PROVIDER_SELECTION provider=NONE creationAuthorized=false' "$log" \
+            || fail "o log não registra a seleção sem provedor"
+          grep -q 'profile is active: "prod"' "$log" || fail "o backend não subiu com o perfil prod"
+          grep -q 'STARTUP_MONGO_INDEXES' "$log" || fail "o log não registra a criação dos índices no MongoDB"
+          if grep -q 'APPLICATION FAILED TO START' "$log"; then fail "erro de inicialização no log"; fi
+          kill -0 "$pid" 2>/dev/null || fail "o backend não permaneceu em execução durante o smoke"
+
+          kill "$pid"
+          wait "$pid" 2>/dev/null || true
+          trap - EXIT
+          echo "OK  smoke HTTP: health UP | pagamento online indisponível | cardápio 200 | cozinha sem token 401" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Guardar relatórios do Surefire
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: surefire-${{ matrix.suite }}
           path: target/surefire-reports
           retention-days: 7
           if-no-files-found: warn
 
-  # Hotfix do incidente de 13/12/2026: imports dos quatro frontends, leitura do catálogo com tempo limite e novas
-  # tentativas limitadas no Customer App, e a decisão de horário do keep-alive. Só Node, sem dependências nem rede.
-  frontend-hotfix:
-    name: frontends-e-keep-alive
+  js:
+    name: frontends-e-lambdas
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      # Node 22: o mesmo runtime das Lambdas (infra/template.yaml, nodejs22.x).
       - name: Node 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
-      - name: Testes dos frontends (imports, timeout e novas tentativas)
-        run: node --test "pedacinho-frontend/tests/*.test.mjs" "pedacinho-frontend/customer-app/test/*.test.mjs"
-      - name: Testes da janela do keep-alive
+
+      # "node --test" termina com sucesso (0 testes) quando o padrão de arquivos não encontra nada. Este script roda a
+      # suíte sem pipe, mostra a saída completa, devolve o código de saída real do comando e, se ele for 0, ainda exige
+      # pelo menos um teste aprovado no resumo do Node ("ℹ pass N" ou "# pass N"). Não há contagem fixa por suíte.
+      - name: Preparar verificador de suíte vazia
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/run-suite.sh" <<'SCRIPT'
+          set -uo pipefail
+          name="$1"
+          shift
+          log="$RUNNER_TEMP/suite-$name.log"
+          status=0
+          "$@" > "$log" 2>&1 || status=$?
+          cat "$log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::$name: a suíte falhou (código de saída $status)"
+            exit "$status"
+          fi
+          passed="$(sed -n -E 's/^[^ ]+ pass ([0-9]+)$/\1/p' "$log" | tail -n 1)"
+          if [ -z "$passed" ] || [ "$passed" -lt 1 ]; then
+            echo "::error::$name: nenhum teste aprovado foi encontrado na saída (suíte vazia?)"
+            exit 1
+          fi
+          echo "OK  $name: $passed testes aprovados" >> "$GITHUB_STEP_SUMMARY"
+          echo "OK  $name: $passed testes aprovados"
+          SCRIPT
+
+      - name: Customer App (testes)
+        working-directory: pedacinho-frontend/customer-app
+        shell: bash
+        run: |
+          npm ci
+          bash "$RUNNER_TEMP/run-suite.sh" customer-app npm test
+
+      # O Kitchen Dashboard não tem dependências: os testes usam só o Node.
+      - name: Kitchen Dashboard (testes)
+        working-directory: pedacinho-frontend
+        shell: bash
+        run: bash "$RUNNER_TEMP/run-suite.sh" kitchen-dashboard npm run test:kitchen
+
+      # Admin e Landing Page também não têm dependências (mesmo package.json do Kitchen, só o Node).
+      - name: Admin (testes)
+        working-directory: pedacinho-frontend
+        shell: bash
+        run: bash "$RUNNER_TEMP/run-suite.sh" admin npm run test:admin
+
+      - name: Landing Page (testes)
+        working-directory: pedacinho-frontend
+        shell: bash
+        run: bash "$RUNNER_TEMP/run-suite.sh" landing-page npm run test:landing
+
+      # Incidente de 13/12/2026: um import quebrado derrubou o Customer App inteiro. Resolve os imports e os assets
+      # dos quatro frontends.
+      - name: Imports e assets dos quatro frontends
+        working-directory: pedacinho-frontend
+        shell: bash
+        run: bash "$RUNNER_TEMP/run-suite.sh" imports npm run test:imports
+
+      - name: Janela do keep-alive (decisão de horário)
         run: bash scripts/keep-alive-window-selftest.sh
 
+      - name: Webhook Lambda (testes, lint e build)
+        working-directory: webhook-lambda
+        run: |
+          npm ci
+          npm test
+          npm run lint
+          npm run build
+
+      - name: Consumer Lambda (testes, lint e build)
+        working-directory: consumer-lambda
+        run: |
+          npm ci
+          npm test
+          npm run lint
+          npm run build
+
+  infra:
+    name: infra
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Node 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Ferramentas (cfn-lint e SAM CLI)
+        run: python -m pip install --quiet cfn-lint aws-sam-cli
+
+      # Sem credenciais: AWS_DEFAULT_REGION só satisfaz o SAM CLI, que valida localmente.
+      - name: cfn-lint e sam validate
+        env:
+          AWS_DEFAULT_REGION: us-east-1
+          SAM_CLI_TELEMETRY: "0"
+        run: |
+          cfn-lint infra/template.yaml
+          sam validate --lint -t infra/template.yaml
+
+      - name: sam build (esbuild das duas Lambdas, versões fixas no package.json)
+        env:
+          AWS_DEFAULT_REGION: us-east-1
+          SAM_CLI_TELEMETRY: "0"
+        run: |
+          (cd webhook-lambda && npm ci)
+          (cd consumer-lambda && npm ci)
+          sam build -t infra/template.yaml --build-dir .aws-sam/build
+
+      # O @aws-sdk fica fora do pacote do webhook (já existe no runtime nodejs22.x da Lambda); aqui vem do node_modules.
+      - name: Smoke dos pacotes gerados
+        shell: bash
+        run: NODE_PATH=webhook-lambda/node_modules node scripts/infra/smoke-sam-handlers.mjs .aws-sam/build | tee -a "$GITHUB_STEP_SUMMARY"
+
+  e2e:
+    name: e2e-local
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      mongo:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1}).ok' || exit 1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      sqs:
+        image: softwaremill/elasticmq-native:1.6.11
+        ports:
+          - 9324:9324
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Node 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Garantir que nenhuma configuração real veio do ambiente
+        run: |
+          for name in MONGODB_URI SPRING_PROFILES_ACTIVE PAYMENT_PROVIDER APP_OPENPIX_APP_ID WHATSAPP_ACCESS_TOKEN; do
+            if [ -n "${!name+x}" ]; then
+              echo "::error::variável $name definida no ambiente do CI"
+              exit 1
+            fi
+          done
+
+      - name: Build do backend e das Lambdas
+        run: |
+          mvn -B -ntp -q -DskipTests package
+          (cd webhook-lambda && npm ci && npm run build)
+          (cd consumer-lambda && npm ci && npm run build)
+
+      - name: Dependências do E2E e Chromium
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: E2E local (provedores simulados)
+        working-directory: e2e
+        env:
+          E2E_MONGO_URI: mongodb://127.0.0.1:27017
+          E2E_SQS_ENDPOINT: http://127.0.0.1:9324
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee ../target/e2e-output.txt
+          grep -E "^# (tests|pass|fail)" ../target/e2e-output.txt | sed 's/^/E2E local: /' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar logs e capturas do E2E
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-local
+          path: |
+            target/e2e
+            target/e2e-output.txt
+          retention-days: 7
+          if-no-files-found: warn

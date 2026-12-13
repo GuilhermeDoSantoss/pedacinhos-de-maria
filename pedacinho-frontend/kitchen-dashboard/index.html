@@ -2,11 +2,16 @@
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
+    <!-- CSP: só scripts do próprio site (os únicos handlers inline, "return false" dos formulários, são liberados por hash), fontes do
+         Google, API e WebSocket do backend. http/ws na porta 8080 é só para desenvolvimento local: numa página https o
+         navegador bloqueia essas conexões como conteúdo misto. Ao mudar scripts, estilos inline ou hosts, atualizar
+         aqui e o teste de CSP da suíte. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; font-src https://fonts.gstatic.com; style-src 'self' https://fonts.googleapis.com; manifest-src 'self'; script-src 'self' 'unsafe-hashes' 'sha256-GZIcz60Uwd6wT3vaYke/atSr53TehbYAPepOa3d03Vw='; img-src 'self' data:; connect-src https://pedacinho-de-maria.onrender.com https://pedacinho-backend-hml.onrender.com wss://pedacinho-backend-hml.onrender.com wss://pedacinho-de-maria.onrender.com http://*:8080 ws://*:8080">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Pedacinhos de Maria - Cozinha</title>
-    <link rel="stylesheet" href="css/variables.css">
-    <link rel="stylesheet" href="css/dashboard.css">
-    <link rel="stylesheet" href="css/auth.css">
+    <link rel="stylesheet" href="css/variables.css?v=20261213">
+    <link rel="stylesheet" href="css/dashboard.css?v=20261213">
+    <link rel="stylesheet" href="css/auth.css?v=20261213">
 </head>
 <body>
 <!-- NOVO (Fase 2B): tela de autenticação. Visível por padrão — só é
@@ -19,35 +24,41 @@
         <h1 class="auth-card__title">Pedacinhos de Maria</h1>
         <p class="auth-card__subtitle">Área da cozinha</p>
 
-        <form id="login-form" class="auth-form">
+        <!-- Login e cadastro são feitos só por js/auth/authGate.js. Os campos e os botões de envio chegam
+             DESABILITADOS e só são habilitados depois de os ouvintes estarem registrados: antes disso, com o
+             JavaScript desligado ou se o painel não carregar, não há o que digitar nem como enviar, então
+             e-mail e senha nunca saem do navegador por envio nativo (que os colocaria na URL).
+             method/onsubmit são a segunda barreira. -->
+        <noscript><p class="form-error" role="alert">A área da cozinha precisa de JavaScript para funcionar. Ative-o no navegador e recarregue a página.</p></noscript>
+        <form id="login-form" class="auth-form" method="post" onsubmit="return false">
             <div class="form-group">
                 <label for="login-email">E-mail</label>
-                <input type="email" id="login-email" name="email" required autocomplete="username">
+                <input type="email" id="login-email" name="email" required autocomplete="username" disabled>
             </div>
             <div class="form-group">
                 <label for="login-password">Senha</label>
-                <input type="password" id="login-password" name="password" required autocomplete="current-password">
+                <input type="password" id="login-password" name="password" required autocomplete="current-password" disabled>
             </div>
             <p id="login-error" class="form-error hidden" role="alert"></p>
-            <button type="submit" id="login-submit" class="btn btn--primary auth-form__submit">Entrar</button>
+            <button type="submit" id="login-submit" class="btn btn--primary auth-form__submit" disabled>Entrar</button>
         </form>
 
-        <form id="register-form" class="auth-form hidden">
+        <form id="register-form" class="auth-form hidden" method="post" onsubmit="return false">
             <div class="form-group">
                 <label for="register-name">Nome</label>
-                <input type="text" id="register-name" name="name" required minlength="2" maxlength="100" autocomplete="name">
+                <input type="text" id="register-name" name="name" required minlength="2" maxlength="100" autocomplete="name" disabled>
             </div>
             <div class="form-group">
                 <label for="register-email">E-mail</label>
-                <input type="email" id="register-email" name="email" required autocomplete="email">
+                <input type="email" id="register-email" name="email" required autocomplete="email" disabled>
             </div>
             <div class="form-group">
                 <label for="register-password">Senha</label>
-                <input type="password" id="register-password" name="password" required minlength="8" maxlength="72" autocomplete="new-password">
+                <input type="password" id="register-password" name="password" required minlength="8" maxlength="72" autocomplete="new-password" disabled>
                 <span class="form-hint">Mínimo de 8 caracteres.</span>
             </div>
             <p id="register-error" class="form-error hidden" role="alert"></p>
-            <button type="submit" id="register-submit" class="btn btn--primary auth-form__submit">Criar acesso</button>
+            <button type="submit" id="register-submit" class="btn btn--primary auth-form__submit" disabled>Criar acesso</button>
         </form>
 
         <div id="pending-message" class="auth-message hidden" role="status">
@@ -64,11 +75,11 @@
 </div>
 
 <!-- Gate de início de turno — passo inicial do turno da cozinha. Não
-     desbloqueia mais áudio (alerta sonoro removido); pedidos atrasados
-     são movidos automaticamente para "Pronto" após 35min em "Preparando"
-     (ver checkAutoReadyTransitions em columnManager.js), sem alerta.
-     agora começa escondido - só aparece depois que
-     dashboard.js confirma uma sessão válida. -->
+     desbloqueia mais áudio (alerta sonoro removido). O status exibido no
+     board é sempre o persistido no backend: o cronômetro só colore o selo
+     (No prazo/Atenção/Atrasado) e nenhum pedido muda de coluna sozinho.
+     Começa escondido - só aparece depois que dashboard.js confirma uma
+     sessão válida. -->
 <div id="shift-gate" class="shift-gate hidden">
     <div class="shift-gate__content">
         <img src="assets/icons/flower.svg" alt="" class="shift-gate__flower" aria-hidden="true">
@@ -84,6 +95,18 @@
     <header class="board__header">
         <img src="assets/icons/flower.svg" alt="" class="board__flower" aria-hidden="true">
         <h1 class="board__title">Pedacinhos de Maria - Cozinha</h1>
+        <!-- C2-E3c: recusa de avisos por WhatsApp para pedidos que não estão no quadro (entregues em outro turno,
+             cancelados). Mesmo fluxo do botão do ticket: confirmação explícita, sem reativação pelo painel. -->
+        <form id="optout-form" class="optout-form" method="post" onsubmit="return false" novalidate>
+            <label for="optout-code" class="optout-form__label">Registrar recusa por código do pedido</label>
+            <div class="optout-form__row">
+                <input id="optout-code" name="orderCode" type="text" class="optout-form__input"
+                       placeholder="PM-ABCD2345" maxlength="32" autocomplete="off" spellcheck="false"
+                       autocapitalize="characters" aria-describedby="optout-form-status">
+                <button id="optout-submit" type="submit" class="btn optout-form__submit">Registrar recusa</button>
+            </div>
+            <p id="optout-form-status" class="optout-form__status hidden" role="status" aria-live="polite"></p>
+        </form>
         <!-- NOVO (Fase 2B) -->
         <button id="logout-button" type="button" class="btn board__logout">Sair</button>
     </header>
@@ -110,6 +133,8 @@
     </div>
 </div>
 
-<script type="module" src="js/dashboard.js"></script>
+<script type="module" src="js/dashboard.js?v=20261213"></script>
+<!-- V1: só apresentação (entrada de pedidos, contadores, retorno de toque). O painel funciona inteiro sem este arquivo. -->
+<script type="module" src="js/ui/motion.js?v=20261213"></script>
 </body>
 </html>

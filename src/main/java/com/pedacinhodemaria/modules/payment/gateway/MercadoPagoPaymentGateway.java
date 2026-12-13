@@ -1,14 +1,16 @@
 package com.pedacinhodemaria.modules.payment.gateway;
 
 import com.pedacinhodemaria.modules.payment.domain.PaymentEventType;
-import com.pedacinhodemaria.modules.payment.gateway.mercadopago.MercadoPagoOrderRequest;
 import com.pedacinhodemaria.modules.payment.gateway.mercadopago.MercadoPagoOrderResponse;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatusCode;
-import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
@@ -16,32 +18,23 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.math.BigDecimal;
-import java.time.Duration;
-import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.time.format.DateTimeParseException;
+import java.util.Arrays;
+import java.util.List;
 import java.util.function.Supplier;
 
 /**
- * Adapter real de PaymentGateway para o Mercado Pago (Orders API).
+ * Adapter LEGADO do Mercado Pago (Orders API), mantido somente para CONSULTAR e CANCELAR cobranças antigas.
  *
- * ATIVADO SOMENTE quando app.payment.provider=mercadopago (ver
- * @ConditionalOnProperty abaixo; sem a propriedade o gateway ativo é
- * UnavailablePaymentGateway). Enquanto o bean não é criado,
- * nenhum @Value deste construtor é sequer avaliado — é isso que garante
- * que o projeto sobe normalmente sem Access Token nenhum configurado.
+ * Este adapter não cria cobranças. O pagamento online do produto é o PIX Copia e Cola da OpenPix, mostrado no
+ * próprio site (ADR-0010); a criação por Checkout Pro, com redirecionamento do cliente, foi removida do código.
+ * {@link #createPayment} recusa sempre, sem nenhuma chamada HTTP, e {@link #canCreateCharges} é sempre falso:
+ * a garantia vale no próprio adapter, além da seleção de provedor (PaymentProviderSelection), que já impede
+ * autorizar a criação com este provedor.
  *
- * Criação de order PIX e idempotência validadas contra o SANDBOX real pelo
- * MercadoPagoSandboxSmokeIT (execução explícita). Produção não foi validada
- * nem ativada. O sandbox valida que repetir a mesma chave devolve a mesma order, mas NÃO prova por quanto
- * tempo o provedor retém a chave; por isso a aplicação não repete createPayment por padrão (ver
- * PaymentCreationPolicy).
- *
- * payer.email é obrigatório na API para PIX online, e o sistema não coleta
- * e-mail do cliente (decisão de produto). Por isso o payer só é enviado se o
- * PaymentGatewayRequest o trouxer — hoje nenhum fluxo de produção o traz, e a
- * API rejeitará a criação (PaymentGatewayValidationException). Isso é
- * deliberado: nenhum e-mail fixo ou fictício é inventado aqui.
+ * ATIVADO SOMENTE quando app.payment.provider=mercadopago (ver @ConditionalOnProperty abaixo; sem a propriedade
+ * o gateway ativo é UnavailablePaymentGateway). Serve para conciliar cobranças do Mercado Pago que ainda
+ * existam no banco: a aprovação continua exigindo order processada, transação creditada por PIX, valor exato e
+ * BRL. Enquanto o bean não é criado, nenhum @Value deste construtor é sequer avaliado.
  *
  * RestClient (não WebClient/Feign/OkHttp) porque já está disponível via
  * spring-boot-starter-web, sem dependência nova — suficiente para uma
@@ -54,19 +47,27 @@ public class MercadoPagoPaymentGateway implements PaymentGateway, ChargeCreation
 
     private static final String ORDERS_PATH = "/v1/orders";
 
-    /**
-     * Menor validade que o provedor aceita para PIX online (30 min). O prazo de 5 minutos do cliente é
-     * aplicado por CreatePaymentUseCase, e a cobrança é cancelada no provedor quando esse prazo vence
-     * (cancelPayment); esta validade só limita a vida da cobrança se o cancelamento falhar.
-     */
-    private static final Duration REQUESTED_EXPIRATION = Duration.ofMinutes(30);
-
+    private static final String CREATION_REMOVED =
+            "O Mercado Pago não cria cobranças: disponível somente para consulta de cobranças antigas";
+    private static final String EXPECTED_CURRENCY = "BRL";
+    private static final String PIX_METHOD_ID = "pix";
+    private static final String PIX_METHOD_TYPE = "bank_transfer";
     private final RestClient restClient;
     private final String accessToken;
 
+    public MercadoPagoPaymentGateway(RestClient.Builder restClientBuilder, String baseUrl, String accessToken) {
+        this(restClientBuilder, baseUrl, accessToken, null);
+    }
+
+    @Autowired
     public MercadoPagoPaymentGateway(RestClient.Builder restClientBuilder,
                                       @Value("${app.mercadopago.base-url}") String baseUrl,
-                                      @Value("${app.mercadopago.access-token}") String accessToken) {
+                                      @Value("${app.mercadopago.access-token}") String accessToken,
+                                      @Qualifier("mercadoPagoRequestFactory") ObjectProvider<ClientHttpRequestFactory> requestFactory) {
+        ClientHttpRequestFactory factory = requestFactory == null ? null : requestFactory.getIfAvailable();
+        if (factory != null) {
+            restClientBuilder.requestFactory(factory);
+        }
         this.restClient = restClientBuilder.baseUrl(baseUrl).build();
         this.accessToken = accessToken;
     }
@@ -82,21 +83,13 @@ public class MercadoPagoPaymentGateway implements PaymentGateway, ChargeCreation
         }
     }
 
+    /**
+     * Sempre recusa, sem falar com o provedor: cobranças novas são criadas somente pela OpenPix. A recusa é uma
+     * rejeição definitiva (nenhuma cobrança pode ter sido criada), não um resultado ambíguo.
+     */
     @Override
     public PaymentGatewayResponse createPayment(PaymentGatewayRequest request) {
-        PaymentGatewayRequest.Payer payer = request.payer();
-        MercadoPagoOrderRequest body = MercadoPagoOrderRequest.forPix(
-                request.paymentId(), request.amount(), REQUESTED_EXPIRATION,
-                payer == null ? null : payer.email(), payer == null ? null : payer.firstName());
-
-        return toGatewayResponse(send(() -> restClient.post()
-                .uri(ORDERS_PATH)
-                .header("Authorization", "Bearer " + accessToken)
-                .header("X-Idempotency-Key", request.paymentId())
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(body)
-                .retrieve()
-                .body(MercadoPagoOrderResponse.class)));
+        throw new PaymentGatewayValidationException(CREATION_REMOVED);
     }
 
     @Override
@@ -105,7 +98,7 @@ public class MercadoPagoPaymentGateway implements PaymentGateway, ChargeCreation
                 .uri(ORDERS_PATH + "/{id}", providerTransactionId)
                 .header("Authorization", "Bearer " + accessToken)
                 .retrieve()
-                .body(MercadoPagoOrderResponse.class)));
+                .body(MercadoPagoOrderResponse.class)), providerTransactionId);
     }
 
     /**
@@ -135,9 +128,7 @@ public class MercadoPagoPaymentGateway implements PaymentGateway, ChargeCreation
     }
 
     /**
-     * A criação de order PIX online exige payer.email, e o fluxo do restaurante não coleta nem obtém esse dado
-     * do cliente. Sem ele o provedor rejeita a criação com a reserva já gravada. Enquanto não houver uma
-     * forma legítima de identificar o pagador, o gateway não declara capacidade de criar cobranças.
+     * Nunca está pronto para criar cobranças: este adapter só consulta e cancela cobranças antigas.
      */
     @Override
     public boolean canCreateCharges() {
@@ -146,13 +137,9 @@ public class MercadoPagoPaymentGateway implements PaymentGateway, ChargeCreation
 
     @Override
     public String unavailableReason() {
-        return "A criação de PIX exige payer.email e o fluxo de pedido não informa o pagador";
+        return CREATION_REMOVED;
     }
 
-    /**
-     * Executa a chamada HTTP traduzindo as falhas para exceções do gateway, sem nunca propagar a causa
-     * crua (pode conter detalhes de rede/infra) nem trechos do corpo na mensagem.
-     */
     private <T> T send(Supplier<T> call) {
         try {
             return call.get();
@@ -173,10 +160,13 @@ public class MercadoPagoPaymentGateway implements PaymentGateway, ChargeCreation
      * detalhe), canceled e failed são finais; qualquer outro (ex.: action_required) é pendente. É o mesmo
      * mapeamento da Webhook Lambda.
      */
-    private PaymentGatewayStatus toGatewayStatus(MercadoPagoOrderResponse response) {
+    private PaymentGatewayStatus toGatewayStatus(MercadoPagoOrderResponse response, String requestedOrderId) {
         if (response == null || isBlank(response.id()) || isBlank(response.externalReference())
                 || isBlank(response.totalAmount())) {
             throw invalidResponse("order sem id, external_reference ou total_amount");
+        }
+        if (!response.id().equals(requestedOrderId)) {
+            throw invalidResponse("order devolvida diferente da consultada");
         }
         BigDecimal amount;
         try {
@@ -184,8 +174,44 @@ public class MercadoPagoPaymentGateway implements PaymentGateway, ChargeCreation
         } catch (NumberFormatException ex) {
             throw invalidResponse("total_amount ilegível");
         }
-        return new PaymentGatewayStatus(response.id(), response.externalReference(), amount, response.currency(),
-                toState(response.status(), response.statusDetail()));
+        PaymentEventType state = toState(response.status(), response.statusDetail());
+        if (state == PaymentEventType.PAYMENT_APPROVED && !isConfirmedPixPayment(response, amount)) {
+            // Dinheiro possivelmente recebido por outro meio, em outra moeda ou sem prova do valor pago: nunca vira
+            // aprovação automática. A order segue pendente e o caso precisa de conferência humana.
+            log.error("MERCADOPAGO_APPROVAL_WITHOUT_PIX_EVIDENCE — order aprovada sem transação PIX creditada, "
+                    + "em BRL e com o valor pago comprovado; não será confirmada automaticamente");
+            state = PaymentEventType.PROVIDER_ACCEPTED;
+        }
+        return new PaymentGatewayStatus(response.id(), response.externalReference(), amount, response.currency(), state);
+    }
+
+    /**
+     * Aprovação exige TODAS as evidências juntas: moeda BRL, uma transação processed/accredited cujo meio de
+     * pagamento é o PIX (id pix e, quando informado, tipo bank_transfer) e a prova do valor pago. O valor pago
+     * pode vir na transação (paid_amount) e/ou na order (total_paid_amount): ao menos um precisa vir e todos os
+     * que vierem precisam ser exatamente o valor da order. Ausente, vazio, ilegível ou diferente não prova nada.
+     */
+    private boolean isConfirmedPixPayment(MercadoPagoOrderResponse response, BigDecimal orderAmount) {
+        if (!EXPECTED_CURRENCY.equals(response.currency())) {
+            return false;
+        }
+        return response.accreditedPayment()
+                .filter(payment -> PIX_METHOD_ID.equals(payment.methodId()))
+                .filter(payment -> payment.methodType() == null || PIX_METHOD_TYPE.equals(payment.methodType()))
+                .filter(payment -> paidAmountsProveOrderAmount(orderAmount, payment.paidAmount(), response.totalPaidAmount()))
+                .isPresent();
+    }
+
+    private static boolean paidAmountsProveOrderAmount(BigDecimal expected, String... paidAmounts) {
+        List<String> informed = Arrays.stream(paidAmounts).filter(value -> !isBlank(value)).toList();
+        if (informed.isEmpty()) {
+            return false;
+        }
+        try {
+            return informed.stream().allMatch(paid -> expected.compareTo(new BigDecimal(paid.strip())) == 0);
+        } catch (NumberFormatException ex) {
+            return false;
+        }
     }
 
     private static PaymentEventType toState(String status, String statusDetail) {
@@ -202,39 +228,6 @@ public class MercadoPagoPaymentGateway implements PaymentGateway, ChargeCreation
             return PaymentEventType.PAYMENT_FAILED;
         }
         return PaymentEventType.PROVIDER_ACCEPTED;
-    }
-
-    /**
-     * Mapeamento para o contrato do port: copyPaste recebe o texto (qr_code) e
-     * qrCode recebe a imagem (qr_code_base64, opcional). A expiração é a do
-     * provider; sem ela (ou ilegível) a resposta é rejeitada, em vez de cair em
-     * um relógio local que seria uma segunda fonte de verdade.
-     */
-    private PaymentGatewayResponse toGatewayResponse(MercadoPagoOrderResponse response) {
-        if (response == null || isBlank(response.id())) {
-            throw invalidResponse("order sem id");
-        }
-        MercadoPagoOrderResponse.PaymentItem payment = response.firstPayment()
-                .orElseThrow(() -> invalidResponse("order sem transactions.payments[0]"));
-        if (isBlank(payment.qrCode())) {
-            throw invalidResponse("sem qr_code em transactions.payments[0].payment_method");
-        }
-        return new PaymentGatewayResponse(
-                response.id(),
-                isBlank(payment.qrCodeBase64()) ? null : payment.qrCodeBase64(),
-                payment.qrCode(),
-                parseExpiration(payment.dateOfExpiration()));
-    }
-
-    private Instant parseExpiration(String dateOfExpiration) {
-        if (isBlank(dateOfExpiration)) {
-            throw invalidResponse("sem date_of_expiration em transactions.payments[0]");
-        }
-        try {
-            return OffsetDateTime.parse(dateOfExpiration).toInstant();
-        } catch (DateTimeParseException ex) {
-            throw invalidResponse("date_of_expiration fora do formato ISO-8601 com offset");
-        }
     }
 
     private PaymentGatewayInvalidResponseException invalidResponse(String reason) {

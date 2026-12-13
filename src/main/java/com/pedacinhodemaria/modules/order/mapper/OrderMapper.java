@@ -7,8 +7,11 @@ import com.pedacinhodemaria.modules.order.domain.TimerCalculator;
 import com.pedacinhodemaria.modules.order.dto.OrderDrinkResponse;
 import com.pedacinhodemaria.modules.order.dto.OrderExtraResponse;
 import com.pedacinhodemaria.modules.order.dto.OrderResponse;
+import com.pedacinhodemaria.modules.order.dto.PublicOrderResponse;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
+
+import java.util.List;
 
 /**
  * `timerState` não existe como campo em Order — é derivado aqui, no momento
@@ -44,4 +47,29 @@ public interface OrderMapper {
     OrderExtraResponse toExtraResponse(OrderExtraSnapshot snapshot);
 
     OrderDrinkResponse toDrinkResponse(OrderDrinkSnapshot snapshot);
+
+    /**
+     * Visão pública (consulta sem login). Escrita à mão, e não gerada, para que um campo novo em
+     * Order nunca passe a ser exposto por inferência do MapStruct: só sai o que está listado aqui.
+     */
+    default PublicOrderResponse toPublicResponse(Order order) {
+        List<OrderExtraResponse> extras = order.getExtras() == null
+                ? List.of() : order.getExtras().stream().map(this::toExtraResponse).toList();
+        List<OrderDrinkResponse> drinks = order.getDrinks() == null
+                ? List.of() : order.getDrinks().stream().map(this::toDrinkResponse).toList();
+        return new PublicOrderResponse(
+                order.getOrderCode(),
+                PublicOrderResponse.firstName(order.getCustomerName()),
+                order.getMealName(),
+                order.getSideDishName(),
+                extras,
+                drinks,
+                order.getTotalPrice(),
+                order.getPickupTime(),
+                order.getOrderType(),
+                order.getNeedsDisposableCutlery(),
+                order.getPaymentMethod(),
+                order.getPaymentMode(),
+                order.getStatus());
+    }
 }

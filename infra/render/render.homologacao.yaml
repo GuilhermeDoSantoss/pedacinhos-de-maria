@@ -1,0 +1,174 @@
+# Blueprint do Render — HOMOLOGAÇÃO (backend, banco e sites próprios; nada compartilhado com produção).
+#
+# NÃO é sincronizado automaticamente: o render.yaml da raiz continua sendo o do serviço de produção existente.
+# Uso: Render Dashboard → New → Blueprint → este repositório → "Blueprint Path" = infra/render/render.homologacao.yaml.
+# Os nomes dos serviços definem os subdomínios que os frontends reconhecem (config.js): se o Render atribuir outro
+# subdomínio (nome já ocupado), atualize HOMOLOGATION_HOSTNAMES / HOMOLOGATION_BACKEND_HOST e a CSP de cada app.
+#
+# Variáveis "sync: false" são pedidas na criação do Blueprint e NUNCA ficam neste arquivo.
+services:
+  - type: web
+    name: pedacinho-backend-hml
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    autoDeploy: false            # deploy manual: nada vai para homologação sem alguém pedir
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod              # mesmo perfil da produção: Swagger desligado, simulação proibida
+      - key: MONGODB_URI         # usuário Atlas exclusivo de homologação, banco pedacinho_hml
+        sync: false
+      - key: JWT_SECRET          # diferente do de produção
+        sync: false
+      - key: PAYMENT_EVENTS_HMAC_SECRET   # igual ao ConsumerSpringHmacSecret do stack SAM de homologação
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://pedacinho-customer-hml.onrender.com,https://pedacinho-dashboard-hml.onrender.com,https://pedacinho-admin-hml.onrender.com
+      - key: ORDER_RETENTION_DAYS
+        value: "7"
+      - key: OWNER_EMAIL
+        sync: false
+      - key: OWNER_PASSWORD      # remover do painel depois do primeiro deploy
+        sync: false
+      # PIX em homologação: OpenPix SANDBOX. Ligar só depois de conferir as credenciais do sandbox.
+      - key: PAYMENT_PROVIDER
+        value: openpix
+      - key: APP_OPENPIX_BASE_URL   # URL da API do sandbox, conforme a documentação da OpenPix
+        sync: false
+      - key: APP_OPENPIX_APP_ID     # AppID do SANDBOX
+        sync: false
+      - key: APP_PAYMENT_ONLINE_CREATION_ENABLED
+        value: "false"              # trocar para "true" no painel quando a homologação do PIX começar
+      - key: APP_PAYMENT_RECOVERY_ENABLED
+        value: "true"
+      # WhatsApp em homologação: número de teste da Meta; só números da equipe recebem.
+      - key: APP_WHATSAPP_ENABLED
+        value: "false"              # trocar para "true" quando o template estiver aprovado
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_ACCESS_TOKEN
+        sync: false
+      - key: APP_WHATSAPP_APP_SECRET
+        sync: false
+      - key: APP_WHATSAPP_WEBHOOK_VERIFY_TOKEN
+        sync: false
+
+  - type: web
+    name: pedacinho-customer-hml
+    runtime: static
+    rootDir: pedacinho-frontend/customer-app
+    buildCommand: "true"
+    staticPublishPath: .
+    autoDeploy: false
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "frame-ancestors 'none'"   # o restante da CSP está na meta tag de cada index.html
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Permissions-Policy
+        value: "camera=(), microphone=(), geolocation=(), payment=()"
+      - path: /*
+        name: Strict-Transport-Security
+        value: "max-age=31536000"
+      - path: /index.html
+        name: Cache-Control
+        value: no-cache
+
+  - type: web
+    name: pedacinho-dashboard-hml
+    runtime: static
+    rootDir: pedacinho-frontend/kitchen-dashboard
+    buildCommand: "true"
+    staticPublishPath: .
+    autoDeploy: false
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "frame-ancestors 'none'"   # o restante da CSP está na meta tag de cada index.html
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Permissions-Policy
+        value: "camera=(), microphone=(), geolocation=(), payment=()"
+      - path: /*
+        name: Strict-Transport-Security
+        value: "max-age=31536000"
+      - path: /index.html
+        name: Cache-Control
+        value: no-cache
+
+  - type: web
+    name: pedacinho-admin-hml
+    runtime: static
+    rootDir: pedacinho-frontend/admin
+    buildCommand: "true"
+    staticPublishPath: .
+    autoDeploy: false
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "frame-ancestors 'none'"   # o restante da CSP está na meta tag de cada index.html
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Permissions-Policy
+        value: "camera=(), microphone=(), geolocation=(), payment=()"
+      - path: /*
+        name: Strict-Transport-Security
+        value: "max-age=31536000"
+      - path: /index.html
+        name: Cache-Control
+        value: no-cache
+
+  - type: web
+    name: pedacinhos-de-maria-hml
+    runtime: static
+    rootDir: pedacinho-frontend/landing-page
+    buildCommand: "true"
+    staticPublishPath: .
+    autoDeploy: false
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "frame-ancestors 'none'"   # o restante da CSP está na meta tag de cada index.html
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Permissions-Policy
+        value: "camera=(), microphone=(), geolocation=(), payment=()"
+      - path: /*
+        name: Strict-Transport-Security
+        value: "max-age=31536000"
+      - path: /index.html
+        name: Cache-Control
+        value: no-cache

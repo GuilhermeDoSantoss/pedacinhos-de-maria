@@ -46,6 +46,18 @@ public class Order {
     @Field("order_code")
     private String orderCode;
 
+    /**
+     * Chave de idempotência enviada pelo cliente na criação (cabeçalho Idempotency-Key). Opcional: ausente nos
+     * pedidos antigos e nos criados sem o cabeçalho, caso em que o campo não é gravado. Índice único e esparso
+     * (ver MongoIndexInitializer): duas criações com a mesma chave nunca viram dois pedidos.
+     */
+    @Field("idempotency_key")
+    private String idempotencyKey;
+
+    /** SHA-256 do conteúdo do pedido que usou a chave: a mesma chave com outro conteúdo é recusada. */
+    @Field("idempotency_fingerprint")
+    private String idempotencyFingerprint;
+
     private String customerName;
 
     private String mealId;
@@ -129,6 +141,13 @@ public class Order {
      * balcão e documentos antigos (timerBase() cai em createdAt).
      */
     private Instant confirmedAt;
+
+    /**
+     * Autorização do cliente para o aviso de pedido pronto por WhatsApp. Nulo = não autorizou (inclusive pedidos
+     * anteriores a este campo). Gravado só na criação e nunca alterado: a revogação fica em registro próprio,
+     * porque este documento é regravado por inteiro a cada mudança de status.
+     */
+    private WhatsAppConsent whatsappConsent;
 
     public PaymentMode getPaymentMode() {
         return paymentMode == null ? PaymentMode.AT_COUNTER : paymentMode;

@@ -13,8 +13,11 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.mockito.Mockito.when;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -39,6 +42,17 @@ class PaymentAvailabilitySecurityTest {
                 .andExpect(jsonPath("$.onlineAvailable").value(false))
                 .andExpect(jsonPath("$.mode").doesNotExist())
                 .andExpect(jsonPath("$.provider").doesNotExist());
+    }
+
+    @Test
+    void theAnswerIsNeverStoredByCachesOrIntermediaries() throws Exception {
+        when(availability.isAvailable()).thenReturn(true);
+
+        mockMvc.perform(get("/api/v1/payments/availability"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", containsString("no-store")))
+                .andExpect(header().string("Cache-Control", not(containsString("public"))))
+                .andExpect(header().string("Cache-Control", not(containsString("max-age=15"))));
     }
 
     @Test

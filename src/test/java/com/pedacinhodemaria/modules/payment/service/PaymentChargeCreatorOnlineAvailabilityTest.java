@@ -140,6 +140,57 @@ class PaymentChargeCreatorOnlineAvailabilityTest {
         verifyNoInteractions(gateway);
     }
 
+    private Payment unresolvedReservationWith(String paymentId, String amount) {
+        Payment reservation = Payment.reserve(paymentId, "PM-" + paymentId, amount == null ? null : new BigDecimal(amount),
+                "SANDBOX", T0);
+        repo.reserve(reservation);
+        return repo.findByPaymentId(paymentId).orElseThrow();
+    }
+
+    @Test
+    void resumingAReservationWithAFrozenAmountThatCannotBeChargedNeverReachesTheProvider() {
+        String[] frozen = {null, "0", "0.00", "-10.00", "30.905", "12.3456"};
+        for (int i = 0; i < frozen.length; i++) {
+            Payment reservation = unresolvedReservationWith("pay-" + i, frozen[i]);
+
+            assertThatThrownBy(() -> creator.resume(reservation))
+                    .as("valor congelado=%s", frozen[i])
+                    .isInstanceOf(PaymentNotAllowedException.class)
+                    .hasMessage(PaymentChargeCreator.AMOUNT_NOT_CHARGEABLE_MESSAGE);
+
+            Payment untouched = repo.findByPaymentId("pay-" + i).orElseThrow();
+            assertThat(untouched.getCreationClaimToken()).as("sem posse assumida").isNull();
+            assertThat(untouched.isReservationUnresolved()).isTrue();
+        }
+        verifyNoInteractions(gateway);
+    }
+
+    @Test
+    void resumingAReservationWithAValidFrozenAmountCallsTheProviderWithThatAmountAndTheSameKey() {
+        when(gateway.createPayment(any(PaymentGatewayRequest.class))).thenReturn(response("ORD-9"));
+        Payment reservation = unresolvedReservationWith("pay-9", "42.50");
+
+        Payment resumed = creator.resume(reservation);
+
+        ArgumentCaptor<PaymentGatewayRequest> request = ArgumentCaptor.forClass(PaymentGatewayRequest.class);
+        verify(gateway).createPayment(request.capture());
+        assertThat(request.getValue().paymentId()).isEqualTo("pay-9");
+        assertThat(request.getValue().amount()).isEqualByComparingTo("42.50");
+        assertThat(resumed.getProviderTransactionId()).isEqualTo("ORD-9");
+        assertThat(repo.all()).hasSize(1);
+    }
+
+    @Test
+    void theAvailabilityIsCheckedBeforeTheFrozenAmountWhenResuming() {
+        online.set(false);
+        Payment reservation = unresolvedReservationWith("pay-8", "0");
+
+        assertThatThrownBy(() -> creator.resume(reservation))
+                .isInstanceOf(PaymentNotAllowedException.class)
+                .hasMessage(PaymentChargeCreator.ONLINE_UNAVAILABLE_MESSAGE);
+        verifyNoInteractions(gateway);
+    }
+
     @Test
     void amountsWithUpToTwoDecimalPlacesAreCharged() {
         when(gateway.createPayment(any(PaymentGatewayRequest.class))).thenReturn(response("ORD-1"));

@@ -3,16 +3,16 @@ Transform: AWS::Serverless-2016-10-31
 Description: Pedacinhos de Maria - pipeline assincrono de eventos de pagamento (API Gateway HTTP API, Lambda Webhook, SQS + DLQ, Lambda Consumer)
 
 Parameters:
-  ProviderWebhookSecret:
+  OpenPixWebhookPublicKey:
     Type: String
-    NoEcho: true
-    MinLength: 16
-    Description: Chave secreta do webhook do Mercado Pago (painel Suas integracoes > Webhooks). Nunca versionar.
+    MinLength: 100
+    AllowedPattern: "^[A-Za-z0-9+/]+={0,2}$"
+    Description: Chave publica do webhook da OpenPix/Woovi, em Base64 como a documentacao publica (PEM codificado). Usar a chave do MESMO ambiente da conta - sandbox e producao tem chaves diferentes. Nao e segredo, mas define em quem o webhook confia - conferir na documentacao oficial antes de cada deploy.
   ConsumerSpringHmacSecret:
     Type: String
     NoEcho: true
     MinLength: 32
-    Description: Segredo HMAC do salto Consumer -> Spring. Mesmo valor de app.internal.payment-events-hmac-secret no Render. Diferente do segredo do Mercado Pago (ADR-0004).
+    Description: Segredo HMAC do salto Consumer -> Spring. Mesmo valor de app.internal.payment-events-hmac-secret no Render. Nada tem a ver com a assinatura da OpenPix (ADR-0004).
   SpringBaseUrl:
     Type: String
     AllowedPattern: "^https://[^/]+$"
@@ -20,11 +20,6 @@ Parameters:
   AlertEmail:
     Type: String
     Description: E-mail que recebe os alarmes (confirmar a assinatura SNS enviada apos o deploy).
-  WebhookTimestampToleranceSeconds:
-    Type: Number
-    Default: 300
-    MinValue: 60
-    Description: Janela de frescor do ts do x-signature (ADR-0002).
   LogRetentionDays:
     Type: Number
     Default: 14
@@ -65,6 +60,8 @@ Resources:
   WebhookFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      # O sam build instala so as dependencias de producao e procura o esbuild em node_modules/.bin: por isso ele fica
+      # em "dependencies" (versao fixa) no package.json das duas Lambdas. O pacote publicado e so o handler.js gerado.
       BuildMethod: esbuild
       BuildProperties:
         Minify: true
@@ -76,21 +73,24 @@ Resources:
       FunctionName: !Sub "${AWS::StackName}-webhook"
       CodeUri: ../webhook-lambda/
       Handler: handler.handler
-      Description: Valida a assinatura do Mercado Pago, normaliza e publica na SQS
+      Description: Valida a assinatura RSA-SHA256 da OpenPix, normaliza e publica na SQS
+      # Liga a funcao ao grupo de logs declarado abaixo (com retencao). Sem isso a Lambda pode criar sozinha o grupo
+      # /aws/lambda/<nome>, sem retencao, e o recurso WebhookLogGroup falha por nome ja existente.
+      LoggingConfig:
+        LogGroup: !Ref WebhookLogGroup
       Environment:
         Variables:
           PAYMENT_EVENTS_QUEUE_URL: !Ref PaymentEventsQueue
-          PROVIDER_WEBHOOK_SECRET: !Ref ProviderWebhookSecret
-          WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS: !Ref WebhookTimestampToleranceSeconds
+          OPENPIX_WEBHOOK_PUBLIC_KEY: !Ref OpenPixWebhookPublicKey
       Policies:
         - SQSSendMessagePolicy:
             QueueName: !GetAtt PaymentEventsQueue.QueueName
       Events:
-        MercadoPagoWebhook:
+        OpenPixWebhook:
           Type: HttpApi
           Properties:
             ApiId: !Ref WebhookApi
-            Path: /webhooks/mercadopago
+            Path: /webhooks/openpix
             Method: POST
 
   ConsumerFunction:
@@ -107,6 +107,8 @@ Resources:
       CodeUri: ../consumer-lambda/
       Handler: handler.handler
       Description: Entrega eventos da SQS ao endpoint interno do Spring com HMAC
+      LoggingConfig:
+        LogGroup: !Ref ConsumerLogGroup
       Environment:
         Variables:
           SPRING_BASE_URL: !Ref SpringBaseUrl
@@ -176,10 +178,56 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: [!Ref AlertsTopic]
 
+  # O Spring recusou o HMAC do Consumer (segredo divergente entre a Lambda e o Render). Sem este alarme a divergencia
+  # so aparece quando os eventos chegam a DLQ, minutos depois e ja com pagamentos represados.
+  ConsumerSecurityAlertMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref ConsumerLogGroup
+      FilterPattern: '"CONSUMER_SECURITY_ALERT"'
+      MetricTransformations:
+        - MetricNamespace: PedacinhosDeMaria/Payments
+          MetricName: ConsumerHmacRejected
+          MetricValue: "1"
+          DefaultValue: 0
+
+  ConsumerHmacRejectedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: O backend recusou o HMAC da Consumer Lambda. Conferir PAYMENT_EVENTS_HMAC_SECRET no Render e ConsumerSpringHmacSecret.
+      Namespace: PedacinhosDeMaria/Payments
+      MetricName: ConsumerHmacRejected
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  # Evento parado na fila principal por mais de 10 minutos: o backend nao esta processando (fora do ar, dormindo alem
+  # da janela de retentativas ou recusando). Avisa antes de a mensagem esgotar as tentativas e cair na DLQ.
+  PaymentEventsAgeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Evento de pagamento aguardando ha mais de 10 minutos na fila principal.
+      Namespace: AWS/SQS
+      MetricName: ApproximateAgeOfOldestMessage
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt PaymentEventsQueue.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 600
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
 Outputs:
   WebhookUrl:
-    Description: URL a cadastrar no painel do Mercado Pago (Webhooks > Order). So depois da Fase 6 em producao (ADR-0002).
-    Value: !Sub "https://${WebhookApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/webhooks/mercadopago"
+    Description: URL a cadastrar na OpenPix/Woovi (API/Plugins > Webhook), para os eventos de cobranca paga e expirada. So depois da homologacao em sandbox.
+    Value: !Sub "https://${WebhookApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/webhooks/openpix"
   PaymentEventsQueueUrl:
     Value: !Ref PaymentEventsQueue
   PaymentEventsDlqUrl:

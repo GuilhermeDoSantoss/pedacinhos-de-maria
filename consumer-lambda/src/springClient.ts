@@ -54,6 +54,9 @@ export async function sendPaymentEvent(
         "X-Timestamp": String(timestamp),
       },
       body: rawBody,
+      // Um redirecionamento do host do Spring nunca leva corpo e assinatura para outro destino: vira falha
+      // de rede (reentrega pela fila), como qualquer outra indisponibilidade.
+      redirect: "error",
       signal: controller.signal,
     });
 

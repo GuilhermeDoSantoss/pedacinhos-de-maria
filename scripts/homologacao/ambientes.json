@@ -1,0 +1,44 @@
+{
+  "local": {
+    "descricao": "Stack local (backend em 8080, frontends servidos em 5500, ver e2e/README.md)",
+    "producao": false,
+    "api": "http://localhost:8080",
+    "frontends": {
+      "customer": "http://localhost:5500/customer-app/index.html",
+      "kitchen": "http://localhost:5500/kitchen-dashboard/index.html",
+      "admin": "http://localhost:5500/admin/index.html",
+      "landing": "http://localhost:5500/landing-page/index.html"
+    },
+    "origemCors": "http://localhost:5500",
+    "exigirCabecalhosDosSites": false,
+    "perfilProd": false
+  },
+  "hml": {
+    "descricao": "Homologação no Render (infra/render/render.homologacao.yaml)",
+    "producao": false,
+    "api": "https://pedacinho-backend-hml.onrender.com",
+    "frontends": {
+      "customer": "https://pedacinho-customer-hml.onrender.com/",
+      "kitchen": "https://pedacinho-dashboard-hml.onrender.com/",
+      "admin": "https://pedacinho-admin-hml.onrender.com/",
+      "landing": "https://pedacinhos-de-maria-hml.onrender.com/"
+    },
+    "origemCors": "https://pedacinho-customer-hml.onrender.com",
+    "exigirCabecalhosDosSites": true,
+    "perfilProd": true
+  },
+  "prod": {
+    "descricao": "Produção no Render",
+    "producao": true,
+    "api": "https://pedacinho-de-maria.onrender.com",
+    "frontends": {
+      "customer": "https://pedacinho-customer.onrender.com/",
+      "kitchen": "https://pedacinho-dashboard.onrender.com/",
+      "admin": "https://pedacinho-admin.onrender.com/",
+      "landing": "https://pedacinhos-de-maria.onrender.com/"
+    },
+    "origemCors": "https://pedacinho-customer.onrender.com",
+    "exigirCabecalhosDosSites": true,
+    "perfilProd": true
+  }
+}

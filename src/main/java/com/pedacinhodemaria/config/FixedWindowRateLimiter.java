@@ -64,6 +64,10 @@ public final class FixedWindowRateLimiter {
     private final long windowMillis;
     private final int maxTrackedKeys;
     private final int overflowMaxRequests;
+    // Vagas extras do mapa só para chaves marcadas como reservadas (tryAcquire(key, true)): quando o mapa geral está
+    // cheio, a chave reservada ganha janela própria em vez de cair no balde de overflow compartilhado. Quem decide o
+    // que é reservado é o chamador (ex.: e-mail com login bem-sucedido recente), e o total fica limitado por isto.
+    private final int reservedKeys;
     private final long purgeIntervalMillis;
     private final Clock clock;
 
@@ -83,6 +87,11 @@ public final class FixedWindowRateLimiter {
 
     public FixedWindowRateLimiter(int maxRequests, Duration window, int maxTrackedKeys,
                                   int overflowMaxRequests, Clock clock) {
+        this(maxRequests, window, maxTrackedKeys, overflowMaxRequests, 0, clock);
+    }
+
+    public FixedWindowRateLimiter(int maxRequests, Duration window, int maxTrackedKeys,
+                                  int overflowMaxRequests, int reservedKeys, Clock clock) {
         if (maxRequests <= 0) {
             throw new IllegalArgumentException("maxRequests deve ser positivo");
         }
@@ -95,25 +104,39 @@ public final class FixedWindowRateLimiter {
         if (overflowMaxRequests <= 0) {
             throw new IllegalArgumentException("overflowMaxRequests deve ser positivo");
         }
+        if (reservedKeys < 0) {
+            throw new IllegalArgumentException("reservedKeys não pode ser negativo");
+        }
         this.maxRequests = maxRequests;
         this.windowMillis = window.toMillis();
         this.maxTrackedKeys = maxTrackedKeys;
         this.overflowMaxRequests = overflowMaxRequests;
+        this.reservedKeys = reservedKeys;
         this.purgeIntervalMillis = Math.max(1, Math.min(1_000, windowMillis / 4));
         this.clock = clock;
     }
 
     public Decision tryAcquire(String key) {
+        return tryAcquire(key, false);
+    }
+
+    /**
+     * Igual a tryAcquire(key), mas uma chave reservada pode ocupar uma das reservedKeys vagas extras quando o mapa
+     * geral está cheio. A contagem da chave é a mesma nos dois modos: marcar uma chave como reservada não zera nem
+     * duplica a janela dela.
+     */
+    public Decision tryAcquire(String key, boolean reserved) {
         long now = clock.millis();
+        int capacity = reserved ? maxTrackedKeys + reservedKeys : maxTrackedKeys;
         synchronized (lock) {
             Window window = windows.get(key);
             if (window == null) {
-                if (windows.size() >= maxTrackedKeys) {
+                if (windows.size() >= capacity) {
                     // Mapa cheio e a chave é nova: libera janelas vencidas (no máximo 1x por intervalo)
                     // e tenta de novo antes de recorrer ao balde de overflow.
                     purgeExpiredIfDue(now);
                 }
-                if (windows.size() >= maxTrackedKeys) {
+                if (windows.size() >= capacity) {
                     return tryOverflow(now);
                 }
                 window = new Window(now);
@@ -166,6 +189,27 @@ public final class FixedWindowRateLimiter {
     public void release(String key) {
         synchronized (lock) {
             windows.remove(key);
+        }
+    }
+
+    /**
+     * Devolve UMA requisição já contada da chave, sem apagar as demais. Quando a contagem zera, a chave deixa de
+     * ser rastreada e libera a vaga. Diferente de {@link #release}: quem compartilha a chave com outras
+     * requisições legítimas (por exemplo grafias diferentes do mesmo código de pedido) não consegue zerar o
+     * contador delas. Chave ausente ou atendida pelo balde de overflow: nada acontece.
+     */
+    public void refund(String key) {
+        synchronized (lock) {
+            Window window = windows.get(key);
+            if (window == null) {
+                return;
+            }
+            if (window.count > 0) {
+                window.count--;
+            }
+            if (window.count == 0) {
+                windows.remove(key);
+            }
         }
     }
 

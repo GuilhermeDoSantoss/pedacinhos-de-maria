@@ -24,6 +24,14 @@ public record PaymentResponse(
         String copyPaste,
         boolean reviewRequired,
         Instant expiresAt,
-        Instant createdAt
+        Instant createdAt,
+        String checkoutUrl
 ) {
+
+    public PaymentResponse(String paymentId, String orderCode, PaymentMethod paymentMethod, BigDecimal amount,
+                           PaymentStatus status, String qrCode, String copyPaste, boolean reviewRequired,
+                           Instant expiresAt, Instant createdAt) {
+        this(paymentId, orderCode, paymentMethod, amount, status, qrCode, copyPaste, reviewRequired, expiresAt,
+                createdAt, null);
+    }
 }

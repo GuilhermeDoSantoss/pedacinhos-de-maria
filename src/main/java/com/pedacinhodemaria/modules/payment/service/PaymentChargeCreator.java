@@ -78,7 +78,7 @@ public class PaymentChargeCreator {
     /** Reserva uma nova tentativa para o pedido e a leva até a cobrança pronta. */
     public Payment createNew(Order order) {
         requireOnlinePaymentAvailable("createNew", order.getOrderCode());
-        requireChargeableAmount(order);
+        requireChargeableAmount(order.getTotalPrice(), order.getOrderCode());
         Instant now = clock.instant();
         Payment reservation = Payment.reserve(UUID.randomUUID().toString(), order.getOrderCode(),
                 order.getTotalPrice(), paymentGateway.providerName(), now);
@@ -101,6 +101,7 @@ public class PaymentChargeCreator {
         // Retomar uma reserva sem cobrança identificada chama o provedor para criar a cobrança, então exige a
         // mesma disponibilidade de uma criação nova. Consultas e reconciliações não passam por aqui.
         requireOnlinePaymentAvailable("resume", payment.getOrderCode());
+        requireChargeableAmount(payment.getAmount(), payment.getOrderCode());
         Instant now = clock.instant();
         String token = UUID.randomUUID().toString();
         Optional<Payment> claimed = reservations.tryClaim(payment.getPaymentId(),
@@ -122,13 +123,14 @@ public class PaymentChargeCreator {
 
     /**
      * O valor da reserva é o que será enviado ao provedor e depois conferido na confirmação. Um valor ausente,
-     * não positivo ou com mais de duas casas decimais nunca vira reserva: ficaria sem como ser cobrado.
+     * não positivo ou com mais de duas casas decimais nunca vira reserva e nunca é enviado ao provedor, seja na
+     * criação ou ao retomar uma reserva já gravada: ficaria sem como ser cobrado. A validação ocorre antes de a
+     * reserva ser assumida, então uma reserva inválida permanece intacta e sem posse.
      */
-    private void requireChargeableAmount(Order order) {
-        BigDecimal amount = order.getTotalPrice();
+    private void requireChargeableAmount(BigDecimal amount, String orderCode) {
         boolean chargeable = amount != null && amount.signum() > 0 && amount.stripTrailingZeros().scale() <= 2;
         if (!chargeable) {
-            log.error("PAYMENT_AMOUNT_NOT_CHARGEABLE orderCode={}", order.getOrderCode());
+            log.error("PAYMENT_AMOUNT_NOT_CHARGEABLE orderCode={}", orderCode);
             throw new PaymentNotAllowedException(AMOUNT_NOT_CHARGEABLE_MESSAGE);
         }
     }
@@ -178,7 +180,8 @@ public class PaymentChargeCreator {
     private Payment conclude(Payment reserved, String token, PaymentGatewayResponse response) {
         Instant readyAt = clock.instant();
         Instant expiresAt = customerDeadline(response.expiresAt(), readyAt);
-        ProviderCharge charge = new ProviderCharge(response.providerTransactionId(), response.qrCode(), response.copyPaste());
+        ProviderCharge charge = new ProviderCharge(response.providerTransactionId(), response.qrCode(), response.copyPaste(),
+                response.checkoutUrl());
 
         Optional<Payment> concluded = reservations.complete(reserved.getPaymentId(), token, charge, readyAt, expiresAt, readyAt);
         if (concluded.isEmpty()) {

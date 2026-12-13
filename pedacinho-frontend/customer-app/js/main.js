@@ -3,7 +3,7 @@ import { qs, show, hide } from './utils/domHelpers.js';
 import { fetchMenu } from './api/menuApi.js';
 import { withRetry } from './utils/retry.js';
 import { renderMenu } from './modules/menuRenderer.js';
-import { initOrderForm, selectMeal } from './modules/orderForm.js';
+import { initOrderForm, selectMeal, resumePendingCheckout } from './modules/orderForm.js';
 import { updateStatusBadge } from './modules/confirmationView.js';
 import { StompClient } from './modules/wsClient.js';
 
@@ -29,6 +29,9 @@ async function bootstrap() {
     window.addEventListener('order-created', (event) => {
         subscribeToOrderStatus(event.detail.orderCode);
     });
+
+    // Depois do listener acima: um pedido recuperado também dispara 'order-created' e precisa ser assinado.
+    await resumePendingCheckout();
 }
 
 /** Carrega o cardápio uma vez por vez: cliques repetidos em "Tentar novamente" não disparam cargas paralelas. */

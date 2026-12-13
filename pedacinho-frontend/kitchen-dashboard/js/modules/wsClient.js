@@ -27,6 +27,11 @@
 
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 16000, 30000];
 
+// A espera entre tentativas só recomeça do início depois de uma conexão que durou pelo menos isto. Uma conexão
+// que cai logo após o CONNECTED (ex.: assinatura recusada pelo servidor) continua aumentando a espera, em vez de
+// voltar a tentar a cada segundo.
+const STABLE_CONNECTION_MS = 5000;
+
 export class StompClient {
     #url;
     #socket = null;
@@ -37,6 +42,8 @@ export class StompClient {
     #reconnectTimer = null;
     #manuallyClosed = false;
     #connectHeaders;
+    #onDisconnect = null;
+    #connectedAt = null;
 
     constructor(url) {
         this.#url = url;
@@ -51,17 +58,27 @@ export class StompClient {
      * `connectHeaders` (opcional) é chamado a cada tentativa de conexão —
      * não só a primeira — para que um `Authorization` baseado em token
      * sempre reflita a sessão atual, mesmo depois de uma reconexão automática.
+     *
+     * `onDisconnect` (opcional) é chamado a cada vez que a conexão cai ou uma tentativa falha — nunca depois de
+     * disconnect() — com `{ retryInMs }`, a espera até a próxima tentativa. Serve para a tela avisar que parou
+     * de receber eventos; a reconexão em si continua automática.
      */
-    connect(onReady, onError, connectHeaders = {}) {
+    connect(onReady, onError, connectHeaders = {}, onDisconnect = null) {
         this.#manuallyClosed = false;
         this.#connectHeaders = connectHeaders;
+        this.#onDisconnect = onDisconnect;
         this.#openSocket(onReady, onError);
     }
 
     #openSocket(onReady, onError) {
-        this.#socket = new WebSocket(this.#url);
+        const socket = new WebSocket(this.#url);
+        this.#socket = socket;
+        // Eventos de um socket já substituído, ou que chegam depois de disconnect(), são ignorados: uma sessão
+        // encerrada não pode voltar a entregar mensagens nem agendar reconexão.
+        const isCurrent = () => socket === this.#socket && !this.#manuallyClosed;
 
-        this.#socket.onopen = () => {
+        socket.onopen = () => {
+            if (!isCurrent()) return;
             // Header STOMP 'host' é metadado de virtual-hosting do protocolo,
             // não afeta a URL de conexão real (essa já vem por parâmetro no
             // construtor). O broker simples do Spring (ver WebSocketConfig)
@@ -79,17 +96,23 @@ export class StompClient {
             });
         };
 
-        this.#socket.onmessage = (event) => this.#handleFrame(event.data, onReady);
-
-        this.#socket.onerror = (event) => {
-            if (onError) onError(event);
+        socket.onmessage = (event) => {
+            if (isCurrent()) this.#handleFrame(event.data, onReady);
         };
 
-        this.#socket.onclose = () => {
+        socket.onerror = (event) => {
+            if (isCurrent() && onError) onError(event);
+        };
+
+        socket.onclose = () => {
+            if (!isCurrent()) return;
+            const wasStable = this.#connectedAt !== null && Date.now() - this.#connectedAt >= STABLE_CONNECTION_MS;
             this.#connected = false;
-            if (!this.#manuallyClosed) {
-                this.#scheduleReconnect(onReady, onError);
-            }
+            this.#connectedAt = null;
+            if (wasStable) this.#reconnectAttempt = 0;
+
+            const retryInMs = this.#scheduleReconnect(onReady, onError);
+            if (this.#onDisconnect) this.#onDisconnect({ retryInMs });
         };
     }
 
@@ -98,8 +121,10 @@ export class StompClient {
         this.#reconnectAttempt += 1;
 
         this.#reconnectTimer = setTimeout(() => {
+            if (this.#manuallyClosed) return; // disconnect() chamado durante a espera
             this.#openSocket(onReady, onError);
         }, delay);
+        return delay;
     }
 
     #handleFrame(rawData, onReady) {
@@ -107,7 +132,7 @@ export class StompClient {
 
         if (command === 'CONNECTED') {
             this.#connected = true;
-            this.#reconnectAttempt = 0;
+            this.#connectedAt = Date.now();
             this.#resubscribeAll();
             if (onReady) onReady();
             return;

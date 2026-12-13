@@ -70,10 +70,10 @@ expect_success "argumentos comuns do Maven continuam aceitos" \
 echo "== N4: ambiente limpo (uma URI hostil exportada nunca chega ao Maven)"
 set +e
 child_env="$(MONGODB_URI='mongodb://admin:SEGREDO@evil.invalid/producao' SPRING_DATA_MONGODB_URI='mongodb://evil.invalid/x' \
-  SPRING_PROFILES_ACTIVE=prod OWNER_PASSWORD=segredo MERCADOPAGO_ACCESS_TOKEN=token-falso JWT_SECRET=jwt-falso \
+  SPRING_PROFILES_ACTIVE=prod OWNER_PASSWORD=segredo APP_OPENPIX_APP_ID=appid-falso JWT_SECRET=jwt-falso \
   bash -c "source '$SCRIPT'; clean_env_run printenv" 2>&1)"
 set -e
-if grep -Eq '^(MONGODB_URI|SPRING_DATA_MONGODB_URI|SPRING_PROFILES_ACTIVE|OWNER_PASSWORD|MERCADOPAGO_ACCESS_TOKEN|JWT_SECRET)=' <<<"$child_env" \
+if grep -Eq '^(MONGODB_URI|SPRING_DATA_MONGODB_URI|SPRING_PROFILES_ACTIVE|OWNER_PASSWORD|APP_OPENPIX_APP_ID|JWT_SECRET)=' <<<"$child_env" \
    || grep -q 'SEGREDO' <<<"$child_env"; then
   bad "variáveis sensíveis vazaram para o processo filho"
 else

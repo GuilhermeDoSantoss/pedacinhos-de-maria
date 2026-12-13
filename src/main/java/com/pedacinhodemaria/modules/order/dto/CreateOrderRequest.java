@@ -3,6 +3,7 @@ package com.pedacinhodemaria.modules.order.dto;
 import com.pedacinhodemaria.modules.order.domain.OrderType;
 import com.pedacinhodemaria.modules.order.domain.PaymentMethod;
 import com.pedacinhodemaria.modules.order.domain.PaymentMode;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -72,8 +73,28 @@ public record CreateOrderRequest(
         String phoneNumber,
 
         @Schema(description = "Onde o cliente paga; ausente equivale a AT_COUNTER. ONLINE exige paymentMethod PIX.", example = "AT_COUNTER")
-        PaymentMode paymentMode
+        PaymentMode paymentMode,
+
+        @Schema(description = "O cliente marcou, de forma explícita, que quer um aviso por WhatsApp quando o pedido estiver pronto. "
+                + "Só o literal true autoriza; ausente, false ou qualquer outro valor significa que não autorizou. "
+                + "Só vale em pedido para viagem com telefone.", example = "true")
+        @JsonDeserialize(using = StrictBooleanDeserializer.class)
+        Boolean whatsappOptIn,
+
+        @Schema(description = "Versão do texto de autorização exibido ao cliente (ex.: v1). Versão desconhecida, ausente ou "
+                + "malformada significa que não há autorização válida; nunca impede o pedido.", example = "v1")
+        @JsonDeserialize(using = ConsentTextVersionDeserializer.class)
+        String whatsappConsentTextVersion
 ) {
+
+    /** Compatível com chamadores anteriores ao consentimento: sem autorização de WhatsApp. */
+    public CreateOrderRequest(String customerName, String mealId, String sideDishId, List<String> extraIds,
+                              List<String> drinkIds, LocalTime pickupTime, OrderType orderType,
+                              Boolean needsDisposableCutlery, PaymentMethod paymentMethod, String observation,
+                              String phoneNumber, PaymentMode paymentMode) {
+        this(customerName, mealId, sideDishId, extraIds, drinkIds, pickupTime, orderType,
+                needsDisposableCutlery, paymentMethod, observation, phoneNumber, paymentMode, null, null);
+    }
 
     /** Compatível com chamadores anteriores ao paymentMode: ausente equivale a AT_COUNTER. */
     public CreateOrderRequest(String customerName, String mealId, String sideDishId, List<String> extraIds,

@@ -1,5 +1,6 @@
 package com.pedacinhodemaria.config;
 
+import com.pedacinhodemaria.shared.logging.LogMasking;
 import com.pedacinhodemaria.modules.auth.domain.User;
 import com.pedacinhodemaria.modules.auth.domain.UserRole;
 import com.pedacinhodemaria.modules.auth.domain.UserStatus;
@@ -88,6 +89,6 @@ public class OwnerSeeder implements ApplicationRunner {
                 .build();
 
         userRepository.save(owner);
-        log.info("Conta OWNER inicial criada para {} — variável OWNER_PASSWORD pode ser removida do ambiente após este boot, se preferir.", normalizedEmail);
+        log.info("Conta OWNER inicial criada para {} — variável OWNER_PASSWORD pode ser removida do ambiente após este boot, se preferir.", LogMasking.maskEmail(normalizedEmail));
     }
 }

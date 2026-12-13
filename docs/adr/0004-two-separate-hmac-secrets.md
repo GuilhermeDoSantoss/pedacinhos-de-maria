@@ -1,5 +1,7 @@
 # ADR-0004 — Segredos separados, nunca compartilhados
 
+> **Situação (dez/2026):** a separação continua em vigor, com outros nomes (ADR-0010): (1) a Webhook guarda só a **chave pública** do webhook da OpenPix (`OPENPIX_WEBHOOK_PUBLIC_KEY`), que não é segredo; (2) o HMAC Consumer → Spring não mudou; (3) o Render guarda o AppID da OpenPix (`APP_OPENPIX_APP_ID`) no lugar do access token do Mercado Pago.
+
 ## Contexto
 Há dois saltos autenticados: Mercado Pago → Webhook Lambda e Consumer Lambda → Spring. O Spring também guarda o access token do Mercado Pago.
 

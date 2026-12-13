@@ -48,8 +48,13 @@ class LoginRateLimitFilterTest {
 
     /** perEmail = tentativas por e-mail por minuto; ceiling = teto emergencial global por minuto. */
     private void build(int perEmail, int ceiling) {
+        build(perEmail, ceiling, 2000);
+    }
+
+    private void build(int perEmail, int ceiling, int maxTrackedEmails) {
         login = new LoginRateLimitFilter(
-                new FixedWindowRateLimiter(perEmail, Duration.ofMinutes(1), 2000, clock),
+                new FixedWindowRateLimiter(perEmail, Duration.ofMinutes(1), maxTrackedEmails,
+                        perEmail * FixedWindowRateLimiter.DEFAULT_OVERFLOW_MULTIPLIER, 200, clock),
                 new RecentSuccessRegistry(clock, Duration.ofHours(24), 200), writer);
         rate = new RateLimitFilter(List.of(new RateLimitFilter.Rule("login", "POST", Pattern.compile("^/api/v1/auth/login$"),
                 RateLimitFilter.GLOBAL_KEY, new FixedWindowRateLimiter(ceiling, Duration.ofMinutes(1), 1, clock))), writer);
@@ -136,6 +141,27 @@ class LoginRateLimitFilterTest {
         assertThat(limited).isEqualTo(472);
         assertThat(status("owner@x.com", "ok")).as("conta conhecida durante o ataque").isEqualTo(200);
         assertThat(status("kitchen@x.com", "ok")).as("conta conhecida durante o ataque").isEqualTo(200);
+    }
+
+    /**
+     * Varredura com mais e-mails distintos do que o mapa por e-mail comporta: as chaves novas caem no balde de
+     * overflow compartilhado. Uma conta conhecida cuja janela expirou não pode depender desse balde, senão a
+     * varredura derruba o login de quem já entrou hoje.
+     */
+    @Test
+    void varreduraMaiorQueOMapaPorEmailNaoBloqueiaContaConhecida() throws Exception {
+        build(10, 100_000, 50);
+        assertThat(status("owner@x.com", "ok")).isEqualTo(200);
+        assertThat(status("kitchen@x.com", "ok")).isEqualTo(200);
+
+        clock.advance(Duration.ofMinutes(1));
+        for (int i = 0; i < 200; i++) {
+            attempt("spray" + i + "@evil.example", "errada");   // 50 chaves no mapa + overflow (100) esgotado
+        }
+        assertThat(status("desconhecido@x.com", "ok")).as("conta desconhecida usa o overflow esgotado").isEqualTo(429);
+
+        assertThat(status("owner@x.com", "ok")).as("conta conhecida durante a varredura").isEqualTo(200);
+        assertThat(status("kitchen@x.com", "ok")).as("conta conhecida durante a varredura").isEqualTo(200);
     }
 
     @Test

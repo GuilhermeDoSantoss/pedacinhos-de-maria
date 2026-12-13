@@ -141,6 +141,7 @@ public class InMemoryPaymentReservationRepository implements PaymentReservationR
                 .providerTransactionId(charge.providerTransactionId())
                 .qrCode(charge.qrCode())
                 .copyPaste(charge.copyPaste())
+                .checkoutUrl(charge.checkoutUrl())
                 .readyAt(readyAt).expiresAt(expiresAt).updatedAt(now)
                 .creationClaimToken(null).creationClaimUntil(null)
                 .revision(payment.getRevision() + 1)

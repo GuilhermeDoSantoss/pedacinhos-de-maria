@@ -48,6 +48,15 @@ app:
     api-url: ${WHATSAPP_API_URL:https://graph.facebook.com/v23.0}
     phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
     access-token: ${WHATSAPP_ACCESS_TOKEN:}
+    # Limpeza automática dos registros de aviso de "pedido pronto"
+    # (ready_notifications). DESLIGADA por padrão: nada é apagado. Ligada,
+    # o registro expira (retenção do pedido + extra-days) dias depois da
+    # última tentativa de envio — nunca antes do pedido, porque enquanto o
+    # pedido existe é o registro que impede um segundo aviso sem
+    # confirmação. extra-days menor que 1 impede a inicialização.
+    notification-retention:
+      enabled: ${WHATSAPP_NOTIFICATION_RETENTION_ENABLED:false}
+      extra-days: ${WHATSAPP_NOTIFICATION_RETENTION_EXTRA_DAYS:1}
 
   # NOVO. Primeira conta OWNER — criada de forma idempotente no startup
   # (ver OwnerSeeder) se ainda não existir nenhum usuário com role OWNER.
@@ -67,20 +76,18 @@ app:
   internal:
     payment-events-hmac-secret: ${PAYMENT_EVENTS_HMAC_SECRET}
 
-  # Seleciona qual PaymentGateway fica ativo: vazio/"none" (padrão: pagamento online indisponível, balcão normal),
-  # "mercadopago" ou "fake" (simulação; só com app.payment.simulation.allowed=true e perfil dev/test).
-  # O padrão era "fake", que o guard de PaymentProviderSelection recusa sem autorização explícita: a aplicação
-  # não subia sem PAYMENT_PROVIDER definido (CI vermelho em 9f17f05). Ver PaymentProviderSelection.
+  # Provedor de pagamento online: "openpix" (único que cria cobranças: PIX Copia e Cola no próprio site), "fake"
+  # (simulação; só com app.payment.simulation.allowed=true e perfil dev ou test) ou vazio/"none" (pagamento
+  # online indisponível). Qualquer outro valor impede a inicialização (ver PaymentProviderSelection).
+  # Sem PAYMENT_PROVIDER o padrão é VAZIO: nenhum provedor é escolhido sozinho, nenhuma cobrança é criada e o
+  # pedido com pagamento no balcão segue normal. A simulação nunca é o padrão: precisa ser pedida explicitamente.
+  # Com openpix, o adapter lê as variáveis APP_OPENPIX_BASE_URL e APP_OPENPIX_APP_ID (nunca versionadas) e
+  # criar cobranças novas exige ainda APP_PAYMENT_ONLINE_CREATION_ENABLED=true (ver OpenPixPaymentGateway).
   payment:
     provider: ${PAYMENT_PROVIDER:}
 
-  # Configuração do adapter real — só é efetivamente lida se
-  # app.payment.provider=mercadopago (ver @ConditionalOnProperty em
-  # MercadoPagoPaymentGateway). access-token sem default de propósito: se o
-  # provider for ativado sem token configurado, o bean ainda sobe (não
-  # quebra o startup), mas loga WARN alto a cada boot e toda chamada real
-  # falharia com 401 até o token ser configurado — mesmo espírito do aviso
-  # de FakePaymentGateway, nunca um 500 silencioso no startup.
+  # LEGADO: lido só com app.payment.provider=mercadopago, para consultar e cancelar cobranças antigas do
+  # Checkout Pro. Esse provedor nunca cria cobrança nova (ver PaymentProviderSelection).
   mercadopago:
     base-url: ${MERCADOPAGO_BASE_URL:https://api.mercadopago.com}
     access-token: ${MERCADOPAGO_ACCESS_TOKEN:}

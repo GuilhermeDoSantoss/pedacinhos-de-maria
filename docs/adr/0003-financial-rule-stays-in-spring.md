@@ -1,5 +1,7 @@
 # ADR-0003 — A regra financeira nunca sai do Spring
 
+> **Situação (dez/2026):** em vigor. O provedor passou a ser a OpenPix (ADR-0010); onde se lê Mercado Pago, leia provedor.
+
 ## Contexto
 Webhook Lambda e Consumer Lambda ficam no caminho do pagamento, escritas em TypeScript. Há o risco de o domínio `Payment` ser duplicado fora do Java.
 

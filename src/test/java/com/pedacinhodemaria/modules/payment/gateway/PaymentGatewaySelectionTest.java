@@ -7,19 +7,13 @@ import org.springframework.web.client.RestClient;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * Registra também MercadoPagoRestClientConfig e um RestClient.Builder
- * manual no contexto — sem isso, o cenário com app.payment.provider=
- * mercadopago falharia por falta de bean, não por causa do
- * @ConditionalOnProperty em si (ApplicationContextRunner não carrega as
- * auto-configurations do Spring Boot por padrão).
- */
+/** Qual PaymentGateway existe no contexto para cada valor de app.payment.provider. */
 class PaymentGatewaySelectionTest {
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
             .withBean(RestClient.Builder.class, RestClient::builder)
             .withUserConfiguration(FakePaymentGateway.class, MercadoPagoRestClientConfig.class,
-                    MercadoPagoPaymentGateway.class, UnavailablePaymentGateway.class)
+                    MercadoPagoPaymentGateway.class, UnavailablePaymentGateway.class, OpenPixPaymentGateway.class)
             .withPropertyValues(
                     "app.mercadopago.base-url=https://api.mercadopago.com",
                     "app.mercadopago.access-token=");
@@ -29,7 +23,7 @@ class PaymentGatewaySelectionTest {
         contextRunner.run(context -> {
             assertThat(context).hasSingleBean(UnavailablePaymentGateway.class);
             assertThat(context).doesNotHaveBean(FakePaymentGateway.class);
-            assertThat(context).doesNotHaveBean(MercadoPagoPaymentGateway.class);
+            assertThat(context).doesNotHaveBean(OpenPixPaymentGateway.class);
         });
     }
 
@@ -39,23 +33,22 @@ class PaymentGatewaySelectionTest {
             contextRunner.withPropertyValues("app.payment.provider=" + value).run(context -> {
                 assertThat(context).hasSingleBean(UnavailablePaymentGateway.class);
                 assertThat(context).doesNotHaveBean(FakePaymentGateway.class);
-                assertThat(context).doesNotHaveBean(MercadoPagoPaymentGateway.class);
+                assertThat(context).doesNotHaveBean(OpenPixPaymentGateway.class);
             });
         }
     }
 
     @Test
     void comProviderDesconhecidoNenhumGatewayExiste() {
-        contextRunner.withPropertyValues("app.payment.provider=mercadpago").run(context -> {
-            assertThat(context).doesNotHaveBean(PaymentGateway.class);
-        });
+        contextRunner.withPropertyValues("app.payment.provider=openpx")
+                .run(context -> assertThat(context).doesNotHaveBean(PaymentGateway.class));
     }
 
     @Test
-    void comProviderMercadopagoApenasMercadoPagoPaymentGatewayExiste() {
+    void comProviderMercadopagoApenasOGatewayLegadoExiste() {
         contextRunner.withPropertyValues("app.payment.provider=mercadopago").run(context -> {
+            assertThat(context).hasSingleBean(PaymentGateway.class);
             assertThat(context).hasSingleBean(MercadoPagoPaymentGateway.class);
-            assertThat(context).doesNotHaveBean(FakePaymentGateway.class);
         });
     }
 
@@ -63,7 +56,26 @@ class PaymentGatewaySelectionTest {
     void comProviderFakeExplicitoApenasFakePaymentGatewayExiste() {
         contextRunner.withPropertyValues("app.payment.provider=fake").run(context -> {
             assertThat(context).hasSingleBean(FakePaymentGateway.class);
-            assertThat(context).doesNotHaveBean(MercadoPagoPaymentGateway.class);
+            assertThat(context).doesNotHaveBean(OpenPixPaymentGateway.class);
         });
+    }
+
+    @Test
+    void comProviderOpenpixApenasOpenPixPaymentGatewayExiste() {
+        // sem app.openpix.*: o gateway sobe mesmo sem credencial nem endereço e fica fechado para criar cobranças
+        contextRunner.withPropertyValues("app.payment.provider=openpix").run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(PaymentGateway.class);
+            assertThat(context).hasSingleBean(OpenPixPaymentGateway.class);
+            assertThat(context.getBean(OpenPixPaymentGateway.class).canCreateCharges()).isFalse();
+        });
+    }
+
+    @Test
+    void semOpenpixSelecionadoOGatewayOpenPixNaoExiste() {
+        for (String value : new String[]{"", "none", "fake", "mercadopago"}) {
+            contextRunner.withPropertyValues("app.payment.provider=" + value)
+                    .run(context -> assertThat(context).as(value).doesNotHaveBean(OpenPixPaymentGateway.class));
+        }
     }
 }

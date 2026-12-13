@@ -9,6 +9,7 @@ import com.pedacinhodemaria.modules.order.domain.PaymentMode;
 import com.pedacinhodemaria.modules.order.domain.TimerState;
 import com.pedacinhodemaria.modules.order.dto.CreateOrderRequest;
 import com.pedacinhodemaria.modules.order.dto.OrderResponse;
+import com.pedacinhodemaria.modules.order.dto.PublicOrderResponse;
 import com.pedacinhodemaria.modules.order.service.CreateOrderUseCase;
 import com.pedacinhodemaria.modules.order.service.OrderQueryService;
 import com.pedacinhodemaria.modules.order.service.PickupTimePolicy;
@@ -17,6 +18,14 @@ import com.pedacinhodemaria.shared.exception.GlobalExceptionHandler;
 import com.pedacinhodemaria.shared.exception.InvalidPaymentModeException;
 import com.pedacinhodemaria.shared.exception.InvalidPhoneNumberException;
 import com.pedacinhodemaria.shared.exception.OrderNotFoundException;
+import com.pedacinhodemaria.shared.exception.OrderNotReadyForNotificationException;
+import com.pedacinhodemaria.shared.exception.PhoneNumberNotAvailableException;
+import com.pedacinhodemaria.shared.exception.ReadyNotificationConfirmationRequiredException;
+import com.pedacinhodemaria.shared.exception.ReadyNotificationConflictException;
+import com.pedacinhodemaria.shared.exception.ReadyNotificationNotRecordedException;
+import com.pedacinhodemaria.shared.exception.WhatsAppDisabledException;
+import com.pedacinhodemaria.shared.exception.WhatsAppMessageRejectedException;
+import com.pedacinhodemaria.shared.exception.WhatsAppResultUnknownException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -94,6 +103,49 @@ class OrderControllerTest {
                 .andExpect(jsonPath("$.mealName").value("Feijoada"));
     }
 
+    private static final String CONSENT_ORDER_JSON = "{\"customerName\":\"Maria Silva\",\"mealId\":\"meal-1\",\"sideDishId\":\"side-1\","
+            + "\"pickupTime\":\"19:30\",\"orderType\":\"TAKEAWAY\",\"paymentMethod\":\"PIX\",\"phoneNumber\":\"21999998888\"";
+
+    @Test
+    void anInvalidOptionalConsentVersionNeverBlocksTheOrderAndIsNotKept() throws Exception {
+        when(createOrderUseCase.execute(any())).thenReturn(sampleResponse());
+        String hugeVersion = "x".repeat(10_000);
+
+        mockMvc.perform(post("/api/v1/orders").contentType("application/json")
+                        .content(CONSENT_ORDER_JSON + ",\"whatsappOptIn\":true,\"whatsappConsentTextVersion\":\"" + hugeVersion + "\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.orderCode").value("PM-ABCDE"));
+
+        org.mockito.ArgumentCaptor<CreateOrderRequest> captor = org.mockito.ArgumentCaptor.forClass(CreateOrderRequest.class);
+        verify(createOrderUseCase).execute(captor.capture());
+        org.junit.jupiter.api.Assertions.assertNull(captor.getValue().whatsappConsentTextVersion(), "valor arbitrário não é repassado");
+        org.junit.jupiter.api.Assertions.assertNull(com.pedacinhodemaria.modules.order.domain.WhatsAppConsent.evaluate(
+                captor.getValue().whatsappOptIn(), captor.getValue().whatsappConsentTextVersion(),
+                captor.getValue().orderType(), true, java.time.Instant.now()), "versão inválida não autoriza");
+    }
+
+    @Test
+    void invalidTypesOfTheConsentFieldsNeverBlockTheOrderEither() throws Exception {
+        when(createOrderUseCase.execute(any())).thenReturn(sampleResponse());
+
+        for (String fields : new String[]{
+                ",\"whatsappOptIn\":\"true\",\"whatsappConsentTextVersion\":\"v1\"",
+                ",\"whatsappOptIn\":true,\"whatsappConsentTextVersion\":123",
+                ",\"whatsappOptIn\":[1],\"whatsappConsentTextVersion\":{\"a\":1}",
+                ""}) {
+            mockMvc.perform(post("/api/v1/orders").contentType("application/json").content(CONSENT_ORDER_JSON + fields + "}"))
+                    .andExpect(status().isCreated());
+        }
+    }
+
+    @Test
+    void anOldClientWithoutAnyConsentFieldKeepsWorking() throws Exception {
+        when(createOrderUseCase.execute(any())).thenReturn(sampleResponse());
+
+        mockMvc.perform(post("/api/v1/orders").contentType("application/json").content(CONSENT_ORDER_JSON + "}"))
+                .andExpect(status().isCreated());
+    }
+
     @Test
     void createOrderReturns400WhenCustomerNameIsBlank() throws Exception {
         // Exercita o @Valid de verdade através do MockMvc — diferente dos
@@ -155,13 +207,36 @@ class OrderControllerTest {
                 .andExpect(status().isBadRequest());
     }
 
+    private PublicOrderResponse samplePublicResponse() {
+        return new PublicOrderResponse("PM-ABCDE", "Maria", "Feijoada", "Arroz", List.of(), List.of(),
+                new BigDecimal("28.90"), LocalTime.of(19, 30), OrderType.TAKEAWAY, true, PaymentMethod.PIX,
+                PaymentMode.AT_COUNTER, OrderStatus.RECEIVED);
+    }
+
     @Test
     void getOrderReturns200WithOrderWhenFound() throws Exception {
-        when(orderQueryService.getByOrderCode("PM-ABCDE")).thenReturn(sampleResponse());
+        when(orderQueryService.getByOrderCode("PM-ABCDE")).thenReturn(samplePublicResponse());
 
         mockMvc.perform(get("/api/v1/orders/PM-ABCDE"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.orderCode").value("PM-ABCDE"));
+                .andExpect(jsonPath("$.orderCode").value("PM-ABCDE"))
+                .andExpect(jsonPath("$.customerName").value("Maria"))
+                .andExpect(jsonPath("$.status").value("RECEIVED"));
+    }
+
+    @Test
+    void getOrderNeverExposesPhoneObservationOrInternalFields() throws Exception {
+        when(orderQueryService.getByOrderCode("PM-ABCDE")).thenReturn(samplePublicResponse());
+
+        mockMvc.perform(get("/api/v1/orders/PM-ABCDE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.phoneNumber").doesNotExist())
+                .andExpect(jsonPath("$.observation").doesNotExist())
+                .andExpect(jsonPath("$.id").doesNotExist())
+                .andExpect(jsonPath("$.createdAt").doesNotExist())
+                .andExpect(jsonPath("$.confirmedAt").doesNotExist())
+                .andExpect(jsonPath("$.timerState").doesNotExist())
+                .andExpect(jsonPath("$.mealPrice").doesNotExist());
     }
 
     @Test
@@ -178,15 +253,177 @@ class OrderControllerTest {
         mockMvc.perform(post("/api/v1/orders/PM-ABCDE/whatsapp-ready-message"))
                 .andExpect(status().isNoContent());
 
-        verify(sendOrderReadyWhatsAppMessageUseCase).execute("PM-ABCDE");
+        verify(sendOrderReadyWhatsAppMessageUseCase).execute("PM-ABCDE", false, null);
     }
 
     @Test
     void sendReadyWhatsAppMessageReturns404WhenOrderCodeDoesNotExist() throws Exception {
         doThrow(new OrderNotFoundException("PM-ZZZZZ"))
-                .when(sendOrderReadyWhatsAppMessageUseCase).execute("PM-ZZZZZ");
+                .when(sendOrderReadyWhatsAppMessageUseCase).execute("PM-ZZZZZ", false, null);
 
         mockMvc.perform(post("/api/v1/orders/PM-ZZZZZ/whatsapp-ready-message"))
                 .andExpect(status().isNotFound());
+    }
+
+    private void givenUseCaseFails(RuntimeException failure) {
+        doThrow(failure).when(sendOrderReadyWhatsAppMessageUseCase)
+                .execute(org.mockito.ArgumentMatchers.eq("PM-ABCDE"), org.mockito.ArgumentMatchers.anyBoolean(),
+                        org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void sendReadyWhatsAppMessagePassesTheExplicitResendConfirmationToTheUseCase() throws Exception {
+        mockMvc.perform(post("/api/v1/orders/PM-ABCDE/whatsapp-ready-message").param("confirmResend", "true"))
+                .andExpect(status().isNoContent());
+
+        verify(sendOrderReadyWhatsAppMessageUseCase).execute("PM-ABCDE", true, null);
+    }
+
+    @Test
+    void sendReadyWhatsAppMessageNeverConfirmsAResendByDefault() throws Exception {
+        mockMvc.perform(post("/api/v1/orders/PM-ABCDE/whatsapp-ready-message").param("confirmResend", "false"))
+                .andExpect(status().isNoContent());
+
+        verify(sendOrderReadyWhatsAppMessageUseCase).execute("PM-ABCDE", false, null);
+    }
+
+    @Test
+    void sendReadyWhatsAppMessageReturns422WhenOrderHasNoUsablePhone() throws Exception {
+        givenUseCaseFails(new PhoneNumberNotAvailableException("PM-ABCDE"));
+
+        mockMvc.perform(post("/api/v1/orders/PM-ABCDE/whatsapp-ready-message"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.status").value(422));
+    }
+
+    @Test
+    void sendReadyWhatsAppMessageReturns409WhenOrderIsNotReady() throws Exception {
+        givenUseCaseFails(new OrderNotReadyForNotificationException("PM-ABCDE"));
+
+        mockMvc.perform(post("/api/v1/orders/PM-ABCDE/whatsapp-ready-message"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void sendReadyWhatsAppMessageReturns409WhenAnotherSendIsInProgress() throws Exception {
+        givenUseCaseFails(new ReadyNotificationConflictException("PM-ABCDE"));
+
+        mockMvc.perform(post("/api/v1/orders/PM-ABCDE/whatsapp-ready-message"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void sendReadyWhatsAppMessageReturns428AndExplainsTheConfirmationWhenAPreviousSendIsPossible() throws Exception {
+        givenUseCaseFails(new ReadyNotificationConfirmationRequiredException("PM-ABCDE"));
+
+        mockMvc.perform(post("/api/v1/orders/PM-ABCDE/whatsapp-ready-message"))
+                .andExpect(status().is(428))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("confirmResend=true")));
+    }
+
+    @Test
+    void conflictsThatNoConfirmationCanResolveStayAs409SoTheDashboardNeverAsksToConfirmThem() throws Exception {
+        for (RuntimeException failure : List.<RuntimeException>of(
+                new ReadyNotificationConflictException("PM-ABCDE"),
+                new OrderNotReadyForNotificationException("PM-ABCDE"))) {
+            org.mockito.Mockito.reset(sendOrderReadyWhatsAppMessageUseCase);
+            givenUseCaseFails(failure);
+
+            mockMvc.perform(post("/api/v1/orders/PM-ABCDE/whatsapp-ready-message"))
+                    .andExpect(status().isConflict());
+        }
+    }
+
+    @Test
+    void sendReadyWhatsAppMessageReports500NotSuccessWhenTheAcceptedMessageCouldNotBeRecorded() throws Exception {
+        givenUseCaseFails(new ReadyNotificationNotRecordedException("PM-ABCDE"));
+
+        mockMvc.perform(post("/api/v1/orders/PM-ABCDE/whatsapp-ready-message"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Não reenvie")));
+    }
+
+    @Test
+    void sendReadyWhatsAppMessageReturns502WhenTheProviderRejectsTheMessage() throws Exception {
+        givenUseCaseFails(new WhatsAppMessageRejectedException("131047"));
+
+        mockMvc.perform(post("/api/v1/orders/PM-ABCDE/whatsapp-ready-message"))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("131047"))));
+    }
+
+    @Test
+    void sendReadyWhatsAppMessageReturns503WhenWhatsAppIsDisabledInThisEnvironment() throws Exception {
+        givenUseCaseFails(new WhatsAppDisabledException());
+
+        mockMvc.perform(post("/api/v1/orders/PM-ABCDE/whatsapp-ready-message"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("desativado")));
+    }
+
+    @Test
+    void sendReadyWhatsAppMessageReturns504WhenTheProviderTimesOut() throws Exception {
+        givenUseCaseFails(new WhatsAppResultUnknownException("TIMEOUT", true));
+
+        mockMvc.perform(post("/api/v1/orders/PM-ABCDE/whatsapp-ready-message"))
+                .andExpect(status().isGatewayTimeout());
+    }
+
+    @Test
+    void sendReadyWhatsAppMessageReturns502WhenTheResultIsUnknown() throws Exception {
+        givenUseCaseFails(new WhatsAppResultUnknownException("HTTP_503", false));
+
+        mockMvc.perform(post("/api/v1/orders/PM-ABCDE/whatsapp-ready-message"))
+                .andExpect(status().isBadGateway());
+    }
+
+    @Test
+    void whatsAppBusinessFailuresNeverUseTheStatusesTheDashboardTreatsAsAuthenticationErrors() throws Exception {
+        // o Kitchen Dashboard trata 401/403 como sessão expirada/sem permissão; erros de negócio não podem usá-los
+        for (RuntimeException failure : List.<RuntimeException>of(
+                new PhoneNumberNotAvailableException("PM-ABCDE"),
+                new OrderNotReadyForNotificationException("PM-ABCDE"),
+                new ReadyNotificationConflictException("PM-ABCDE"),
+                new ReadyNotificationConfirmationRequiredException("PM-ABCDE"),
+                new ReadyNotificationNotRecordedException("PM-ABCDE"),
+                new WhatsAppMessageRejectedException("190"),
+                new WhatsAppResultUnknownException("TIMEOUT", true))) {
+            org.mockito.Mockito.reset(sendOrderReadyWhatsAppMessageUseCase);
+            givenUseCaseFails(failure);
+
+            int status = mockMvc.perform(post("/api/v1/orders/PM-ABCDE/whatsapp-ready-message"))
+                    .andReturn().getResponse().getStatus();
+
+            org.assertj.core.api.Assertions.assertThat(status).isNotIn(401, 403, 204);
+        }
+    }
+
+    @Test
+    void theIdempotencyKeyHeaderIsForwardedToTheUseCase() throws Exception {
+        when(createOrderUseCase.execute(any(), org.mockito.ArgumentMatchers.eq("5f0c2a52-9a41-4c6e-8f2b-3d1e7a9b0c11")))
+                .thenReturn(sampleResponse());
+
+        mockMvc.perform(post("/api/v1/orders").contentType("application/json")
+                        .header("Idempotency-Key", "5f0c2a52-9a41-4c6e-8f2b-3d1e7a9b0c11")
+                        .content(CONSENT_ORDER_JSON + "}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.orderCode").value("PM-ABCDE"));
+
+        verify(createOrderUseCase, org.mockito.Mockito.never()).execute(any());
+    }
+
+    @Test
+    void aMalformedIdempotencyKeyAnswers400AndARepeatedKeyWithAnotherOrderAnswers409() throws Exception {
+        when(createOrderUseCase.execute(any(), org.mockito.ArgumentMatchers.eq("curta")))
+                .thenThrow(com.pedacinhodemaria.shared.exception.OrderIdempotencyException.malformedKey());
+        when(createOrderUseCase.execute(any(), org.mockito.ArgumentMatchers.eq("chave-ja-usada-0123456789")))
+                .thenThrow(com.pedacinhodemaria.shared.exception.OrderIdempotencyException.keyReusedWithAnotherOrder());
+
+        mockMvc.perform(post("/api/v1/orders").contentType("application/json").header("Idempotency-Key", "curta")
+                        .content(CONSENT_ORDER_JSON + "}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/orders").contentType("application/json")
+                        .header("Idempotency-Key", "chave-ja-usada-0123456789").content(CONSENT_ORDER_JSON + "}"))
+                .andExpect(status().isConflict());
     }
 }

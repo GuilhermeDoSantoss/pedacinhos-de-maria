@@ -87,6 +87,10 @@ public class Payment {
     @Field("copy_paste")
     private String copyPaste;
 
+    /** Endereço do checkout hospedado pelo provedor, quando o pagamento é concluído por redirecionamento. */
+    @Field("checkout_url")
+    private String checkoutUrl;
+
     @Builder.Default
     private List<PaymentEvent> events = new ArrayList<>();
 

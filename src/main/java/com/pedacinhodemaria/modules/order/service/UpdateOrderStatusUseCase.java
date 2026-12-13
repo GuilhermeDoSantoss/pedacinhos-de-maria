@@ -11,6 +11,11 @@ import com.pedacinhodemaria.shared.exception.InvalidOrderStateException;
 import com.pedacinhodemaria.shared.exception.OrderNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -28,6 +33,7 @@ import java.time.Instant;
 @Slf4j
 public class UpdateOrderStatusUseCase {
 
+    private final MongoTemplate mongoTemplate;
     private final OrderRepository orderRepository;
     private final OrderMapper orderMapper;
     private final OrderEventPublisher eventPublisher;
@@ -43,8 +49,14 @@ public class UpdateOrderStatusUseCase {
      * pelo domínio (PENDING_PAYMENT → RECEIVED) deixaria a equipe liberar um
      * pedido não pago, sem confirmedAt e sem que o quadro o receba.
      *
+     * A gravação é condicional ao status que foi validado (mesmo padrão de ConfirmOrderPaymentUseCase). Sem isso,
+     * duas requisições simultâneas liam o mesmo status, ambas passavam na validação e a última a gravar vencia:
+     * um pedido cancelado podia voltar para PREPARING e um avanço repetido publicava o evento duas vezes. Só o
+     * status e updatedAt são gravados, então a mudança também não sobrescreve outros campos do pedido.
+     *
      * @throws OrderNotFoundException se o orderCode não corresponder a nenhum pedido
-     * @throws InvalidOrderStateException se a transição não for permitida pela máquina de estados
+     * @throws InvalidOrderStateException se a transição não for permitida pela máquina de estados, ou se o
+     *         status mudou entre a leitura e a gravação (409: a cozinha recarrega e vê o estado real)
      */
     public OrderResponse execute(String orderCode, OrderStatus newStatus) {
         Order order = orderRepository.findByOrderCode(orderCode)
@@ -54,9 +66,21 @@ public class UpdateOrderStatusUseCase {
             throw new InvalidOrderStateException(order.getStatus(), newStatus);
         }
 
-        order.setStatus(newStatus);
-        order.setUpdatedAt(Instant.now());
-        Order saved = orderRepository.save(order);
+        OrderStatus validatedStatus = order.getStatus();
+        Instant now = Instant.now();
+        Order saved = mongoTemplate.findAndModify(
+                Query.query(Criteria.where("orderCode").is(orderCode).and("status").is(validatedStatus)),
+                new Update().set("status", newStatus).set("updatedAt", now),
+                FindAndModifyOptions.options().returnNew(true),
+                Order.class);
+
+        if (saved == null) {
+            OrderStatus current = orderRepository.findByOrderCode(orderCode)
+                    .map(Order::getStatus)
+                    .orElseThrow(() -> new OrderNotFoundException(orderCode));
+            log.warn("ORDER_STATUS_CONFLICT expected={} current={} attempted={}", validatedStatus, current, newStatus);
+            throw new InvalidOrderStateException(current, newStatus);
+        }
 
         log.info("Pedido {} mudou de status para {}", saved.getOrderCode(), newStatus);
 

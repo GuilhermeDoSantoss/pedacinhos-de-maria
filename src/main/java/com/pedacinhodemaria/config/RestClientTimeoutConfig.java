@@ -10,7 +10,7 @@ import java.time.Duration;
 
 /**
  * Timeouts para todo RestClient criado a partir do builder auto-configurado
- * do Spring Boot — hoje, só o MercadoPagoPaymentGateway. Sem isto, uma
+ * do Spring Boot (WhatsApp; o OpenPixPaymentGateway define os seus próprios). Sem isto, uma
  * chamada externa travada prenderia a thread da requisição indefinidamente.
  *
  * Aplicado ao builder auto-configurado (não dentro do gateway) para não

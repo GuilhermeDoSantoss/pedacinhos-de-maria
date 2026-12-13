@@ -29,7 +29,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *    protege a CPU contra varredura de muitos e-mails diferentes.
  * 3. Faixa reservada: e-mails que autenticaram COM SUCESSO nas últimas horas (RecentSuccessRegistry)
  *    dispensam o teto global (atributo RateLimitFilter.ALREADY_ADMITTED_ATTRIBUTE), mas continuam
- *    sujeitos à camada 1. Um atacante que varre e-mails aleatórios não derruba o login de quem já
+ *    sujeitos à camada 1, com vagas reservadas no limitador por e-mail (uma por conta conhecida): a
+ *    varredura não consegue empurrá-las para o balde de overflow. Um atacante que varre e-mails aleatórios não derruba o login de quem já
  *    entrou hoje; e quem se passa por um e-mail conhecido fica limitado a perEmailPerMinute por conta.
  *
  * Limitações que NÃO somem sem identidade confiável ou proteção de borda:
@@ -86,14 +87,17 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
         }
 
         String email = declaredEmail(cachedRequest.getCachedBody());
+        // Conta conhecida usa as vagas reservadas do limitador: uma varredura de e-mails aleatórios que enche o mapa
+        // e esgota o balde de overflow não leva a conta conhecida para esse balde (o que devolveria 429 a ela).
+        boolean known = email != null && knownAccounts.contains(email);
         FixedWindowRateLimiter.Decision decision =
-                perEmailLimiter.tryAcquire(email != null ? email : UNKNOWN_IDENTITY_KEY);
+                perEmailLimiter.tryAcquire(email != null ? email : UNKNOWN_IDENTITY_KEY, known);
         if (!decision.allowed()) {
             rejectTooManyRequests(request, response, decision);
             return;
         }
 
-        if (email != null && knownAccounts.contains(email)) {
+        if (known) {
             cachedRequest.setAttribute(RateLimitFilter.ALREADY_ADMITTED_ATTRIBUTE, Boolean.TRUE);
         }
 

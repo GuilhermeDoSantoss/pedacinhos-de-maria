@@ -3,6 +3,7 @@ package com.pedacinhodemaria.modules.order.service;
 import com.pedacinhodemaria.modules.order.domain.Order;
 import com.pedacinhodemaria.modules.order.domain.OrderStatus;
 import com.pedacinhodemaria.modules.order.dto.OrderResponse;
+import com.pedacinhodemaria.modules.order.dto.PublicOrderResponse;
 import com.pedacinhodemaria.modules.order.repository.OrderRepository;
 import com.pedacinhodemaria.modules.order.mapper.OrderMapper;
 import com.pedacinhodemaria.shared.exception.OrderNotFoundException;
@@ -25,11 +26,17 @@ public class OrderQueryService {
     private final OrderRepository orderRepository;
     private final OrderMapper orderMapper;
 
-    /** Usado pelo cliente para consultar o próprio pedido — orderCode funciona como capability token. */
-    public OrderResponse getByOrderCode(String orderCode) {
+    /**
+     * Consulta pública pelo orderCode (capability token), sem login. Devolve só a visão pública,
+     * sem telefone nem observação. Código fora do formato esperado vira 404 sem ir ao banco.
+     */
+    public PublicOrderResponse getByOrderCode(String orderCode) {
+        if (!OrderCodeGenerator.isWellFormedLookupCode(orderCode)) {
+            throw new OrderNotFoundException("código inválido");
+        }
         Order order = orderRepository.findByOrderCode(orderCode)
                 .orElseThrow(() -> new OrderNotFoundException(orderCode));
-        return orderMapper.toResponse(order);
+        return orderMapper.toPublicResponse(order);
     }
 
     /**

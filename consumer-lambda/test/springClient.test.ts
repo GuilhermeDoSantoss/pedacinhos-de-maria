@@ -151,4 +151,12 @@ describe("sendPaymentEvent", () => {
 
     expect(outcome.kind).toBe("RETRYABLE_FAILURE");
   });
+
+  it("não segue redirecionamentos: a assinatura nunca é reenviada para outro destino", async () => {
+    mockFetchOnce({ ok: true, status: 200 } as Response);
+
+    await sendPaymentEvent(BASE_URL, PAYMENT_ID, { eventType: "PAYMENT_APPROVED" }, SECRET);
+
+    expect((global.fetch as jest.Mock).mock.calls[0][1].redirect).toBe("error");
+  });
 });

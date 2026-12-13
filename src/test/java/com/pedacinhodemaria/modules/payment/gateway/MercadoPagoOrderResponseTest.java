@@ -6,41 +6,57 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Contrato de leitura do DTO: nomes em snake_case, campos desconhecidos ignorados e o caminho do PIX intacto. */
+/** Leitura tolerante da resposta do Checkout Pro: só o que o adapter usa, campos desconhecidos ignorados. */
 class MercadoPagoOrderResponseTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
 
     @Test
-    void readsTheVerificationFieldsAndKeepsTheCreationFields() throws Exception {
-        MercadoPagoOrderResponse response = mapper.readValue("""
-                {"id":"ORD1","external_reference":"p1","status":"processed","status_detail":"accredited",
-                 "total_amount":"30.90","currency":"BRL","campo_novo":"ignorado",
-                 "transactions":{"payments":[{"id":"PAY1","date_of_expiration":"2026-10-28T20:00:00.000-03:00",
-                 "payment_method":{"qr_code":"00020126pix","qr_code_base64":"AAA"}}]}}
-                """, MercadoPagoOrderResponse.class);
+    void readsTheFieldsOfACreatedOrderAndIgnoresTheRest() throws Exception {
+        String created = CheckoutProFixtures.json(CheckoutProFixtures.created());
+        String json = "{\"campo_novo\":{\"x\":1}," + created.substring(1);
 
-        assertThat(response.id()).isEqualTo("ORD1");
-        assertThat(response.externalReference()).isEqualTo("p1");
-        assertThat(response.status()).isEqualTo("processed");
-        assertThat(response.statusDetail()).isEqualTo("accredited");
+        MercadoPagoOrderResponse response = mapper.readValue(json, MercadoPagoOrderResponse.class);
+
+        assertThat(response.id()).isEqualTo(CheckoutProFixtures.ORDER_ID);
+        assertThat(response.checkoutUrl()).isEqualTo(CheckoutProFixtures.CHECKOUT_URL);
+        assertThat(response.externalReference()).isEqualTo(CheckoutProFixtures.PAYMENT_ID);
         assertThat(response.totalAmount()).isEqualTo("30.90");
         assertThat(response.currency()).isEqualTo("BRL");
-        assertThat(response.firstPayment()).hasValueSatisfying(payment -> {
-            assertThat(payment.id()).isEqualTo("PAY1");
-            assertThat(payment.dateOfExpiration()).isEqualTo("2026-10-28T20:00:00.000-03:00");
-            assertThat(payment.qrCode()).isEqualTo("00020126pix");
-            assertThat(payment.qrCodeBase64()).isEqualTo("AAA");
+        assertThat(response.createdDate()).isEqualTo("2026-11-05T12:00:00.000Z");
+        assertThat(response.expirationTime()).isEqualTo("PT30M");
+        assertThat(response.accreditedPayment()).isEmpty();
+    }
+
+    @Test
+    void readsTheAccreditedPixPaymentOfAProcessedOrder() throws Exception {
+        MercadoPagoOrderResponse response = mapper.readValue(
+                CheckoutProFixtures.json(CheckoutProFixtures.approvedPix()), MercadoPagoOrderResponse.class);
+
+        assertThat(response.status()).isEqualTo("processed");
+        assertThat(response.statusDetail()).isEqualTo("accredited");
+        assertThat(response.totalPaidAmount()).isEqualTo("30.90");
+        assertThat(response.accreditedPayment()).hasValueSatisfying(payment -> {
+            assertThat(payment.methodId()).isEqualTo("pix");
+            assertThat(payment.methodType()).isEqualTo("bank_transfer");
+            assertThat(payment.paidAmount()).isEqualTo("30.90");
         });
     }
 
     @Test
-    void aNumericTotalAmountIsReadAsText() throws Exception {
-        MercadoPagoOrderResponse response = mapper.readValue(
-                "{\"id\":\"ORD1\",\"total_amount\":30.9}", MercadoPagoOrderResponse.class);
+    void aTransactionThatIsNotProcessedAndAccreditedIsNotAccredited() throws Exception {
+        MercadoPagoOrderResponse response = mapper.readValue(CheckoutProFixtures.json(CheckoutProFixtures.fetched(
+                "processing", "in_process", "processing", "in_process", "pix", "bank_transfer", null)),
+                MercadoPagoOrderResponse.class);
 
-        assertThat(response.totalAmount()).isEqualTo("30.9");
-        assertThat(response.externalReference()).isNull();
-        assertThat(response.firstPayment()).isEmpty();
+        assertThat(response.accreditedPayment()).isEmpty();
+    }
+
+    @Test
+    void anOrderWithoutTransactionsHasNoAccreditedPayment() throws Exception {
+        assertThat(mapper.readValue("{}", MercadoPagoOrderResponse.class).accreditedPayment()).isEmpty();
+        assertThat(mapper.readValue("{\"transactions\":{}}", MercadoPagoOrderResponse.class).accreditedPayment()).isEmpty();
+        assertThat(mapper.readValue("{\"transactions\":{\"payments\":[null]}}", MercadoPagoOrderResponse.class)
+                .accreditedPayment()).isEmpty();
     }
 }

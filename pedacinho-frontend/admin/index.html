@@ -2,10 +2,15 @@
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
+    <!-- CSP: só scripts do próprio site (os únicos handlers inline, "return false" dos formulários, são liberados por hash), fontes do
+         Google, API e WebSocket do backend. http/ws na porta 8080 é só para desenvolvimento local: numa página https o
+         navegador bloqueia essas conexões como conteúdo misto. Ao mudar scripts, estilos inline ou hosts, atualizar
+         aqui e o teste de CSP da suíte. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; font-src https://fonts.gstatic.com; style-src 'self' https://fonts.googleapis.com; manifest-src 'self'; script-src 'self' 'unsafe-hashes' 'sha256-GZIcz60Uwd6wT3vaYke/atSr53TehbYAPepOa3d03Vw='; img-src 'self' data:; connect-src https://pedacinho-de-maria.onrender.com https://pedacinho-backend-hml.onrender.com http://*:8080">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Pedacinhos de Maria - Administração</title>
-    <link rel="stylesheet" href="css/variables.css">
-    <link rel="stylesheet" href="css/admin.css">
+    <link rel="stylesheet" href="css/variables.css?v=20261213">
+    <link rel="stylesheet" href="css/admin.css?v=20261213">
 </head>
 <body>
 
@@ -14,17 +19,22 @@
         <h1 class="auth-card__title">Pedacinhos de Maria</h1>
         <p class="auth-card__subtitle">Painel Administrativo</p>
 
-        <form id="login-form" class="auth-form">
+        <!-- O login é feito só por js/adminGate.js. Os campos e o botão chegam DESABILITADOS e são habilitados
+             depois de o ouvinte de login estar registrado: antes disso, e com o JavaScript desligado, não há o
+             que digitar nem como enviar, então e-mail e senha nunca saem do navegador por envio nativo.
+             method/onsubmit são a segunda barreira (nada vai para a URL). -->
+        <noscript><p class="form-error" role="alert">Este painel precisa de JavaScript para funcionar. Ative-o no navegador e recarregue a página.</p></noscript>
+        <form id="login-form" class="auth-form" method="post" onsubmit="return false">
             <div class="form-group">
                 <label for="login-email">E-mail</label>
-                <input type="email" id="login-email" name="email" required autocomplete="username">
+                <input type="email" id="login-email" name="email" required autocomplete="username" disabled>
             </div>
             <div class="form-group">
                 <label for="login-password">Senha</label>
-                <input type="password" id="login-password" name="password" required autocomplete="current-password">
+                <input type="password" id="login-password" name="password" required autocomplete="current-password" disabled>
             </div>
             <p id="login-error" class="form-error hidden" role="alert"></p>
-            <button type="submit" id="login-submit" class="btn btn--primary auth-form__submit">Entrar</button>
+            <button type="submit" id="login-submit" class="btn btn--primary auth-form__submit" disabled>Entrar</button>
         </form>
     </div>
 </div>
@@ -49,6 +59,8 @@
     <p id="empty-message" class="empty-message hidden">Nenhum usuário encontrado.</p>
 </div>
 
-<script type="module" src="js/app.js?v=20260911"></script>
+<script type="module" src="js/app.js?v=20261213"></script>
+<!-- V1: só apresentação (entrada do painel e dos cartões, retorno de toque). O painel funciona inteiro sem este arquivo. -->
+<script type="module" src="js/motion.js?v=20261213"></script>
 </body>
 </html>

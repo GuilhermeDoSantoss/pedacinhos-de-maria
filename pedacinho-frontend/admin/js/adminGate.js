@@ -2,13 +2,26 @@ import { qs, show, hide } from './utils/domHelpers.js';
 import { login, AuthApiError } from './authApi.js';
 import { saveSession } from './session.js';
 
+let submitting = false;
+
+/**
+ * Registra o envio do formulário de login. Chamar UMA vez por carga de página (app.js, no bootstrap): voltar à
+ * tela de login só mostra o formulário de novo, sem registrar outro ouvinte.
+ */
 export function initAdminGate(onAuthenticated) {
     const form = qs('#login-form');
     form.addEventListener('submit', (event) => handleLogin(event, onAuthenticated));
+    // No index.html os campos e o botão chegam desabilitados. Só agora, com o ouvinte registrado, o formulário
+    // pode ser usado: nunca existe um instante em que dê para enviá-lo sem passar por handleLogin.
+    for (const selector of ['#login-email', '#login-password', '#login-submit']) {
+        qs(selector).disabled = false;
+    }
 }
 
 async function handleLogin(event, onAuthenticated) {
     event.preventDefault();
+    if (submitting) return; // um login por vez, mesmo com Enter repetido
+    submitting = true;
     const submitButton = qs('#login-submit');
     const errorEl = qs('#login-error');
     hide(errorEl);
@@ -27,6 +40,7 @@ async function handleLogin(event, onAuthenticated) {
         errorEl.textContent = loginErrorMessage(err);
         show(errorEl);
     } finally {
+        submitting = false;
         submitButton.disabled = false;
         submitButton.textContent = 'Entrar';
     }

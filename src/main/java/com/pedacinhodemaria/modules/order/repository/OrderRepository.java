@@ -12,6 +12,8 @@ public interface OrderRepository extends MongoRepository<Order, String> {
 
     Optional<Order> findByOrderCode(String orderCode);
 
+    Optional<Order> findByIdempotencyKey(String idempotencyKey);
+
     List<Order> findByStatusIn(Collection<OrderStatus> statuses);
 
     List<Order> findByStatusInOrderByCreatedAtAsc(Collection<OrderStatus> statuses);

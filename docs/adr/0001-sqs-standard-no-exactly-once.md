@@ -1,5 +1,7 @@
 # ADR-0001 — SQS Standard, não FIFO; sem assumir exactly-once
 
+> **Situação (dez/2026):** em vigor. O provedor passou a ser a OpenPix (ADR-0010); onde se lê Mercado Pago, leia provedor.
+
 ## Contexto
 O Mercado Pago notifica a Webhook Lambda, e o Spring (Render) pode estar dormindo ou reiniciando (cold start de 87–95 s). Entre as duas Lambdas fica uma fila que absorve essa indisponibilidade sem perder eventos de pagamento.
 

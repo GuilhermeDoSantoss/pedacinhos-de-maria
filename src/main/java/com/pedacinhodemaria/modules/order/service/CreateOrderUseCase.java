@@ -9,6 +9,7 @@ import com.pedacinhodemaria.modules.menu.service.MenuService;
 import com.pedacinhodemaria.modules.menu.domain.Meal;
 import com.pedacinhodemaria.modules.menu.service.SideDishService;
 import com.pedacinhodemaria.modules.order.domain.Order;
+import com.pedacinhodemaria.modules.order.domain.WhatsAppConsent;
 import com.pedacinhodemaria.modules.order.domain.OrderDrinkSnapshot;
 import com.pedacinhodemaria.modules.order.domain.OrderExtraSnapshot;
 import com.pedacinhodemaria.modules.order.domain.OrderStatus;
@@ -20,15 +21,25 @@ import com.pedacinhodemaria.modules.order.dto.OrderResponse;
 import com.pedacinhodemaria.modules.order.repository.OrderRepository;
 import com.pedacinhodemaria.modules.order.mapper.OrderMapper;
 import com.pedacinhodemaria.modules.order.websocket.OrderEventPublisher;
+import com.pedacinhodemaria.modules.payment.service.OnlinePaymentAvailability;
+import com.pedacinhodemaria.shared.exception.OrderIdempotencyException;
+import com.pedacinhodemaria.shared.exception.PaymentNotAllowedException;
 import com.pedacinhodemaria.shared.exception.InvalidPaymentModeException;
 import com.pedacinhodemaria.shared.exception.InvalidPhoneNumberException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * Orquestra a criação de um pedido: valida, resolve prato + acompanhamento +
@@ -50,6 +61,8 @@ import java.util.List;
 public class CreateOrderUseCase {
 
     private static final int MAX_CODE_GENERATION_ATTEMPTS = 5;
+    /** Formato aceito para a chave: o que crypto.randomUUID() do navegador gera cabe aqui. */
+    private static final Pattern IDEMPOTENCY_KEY = Pattern.compile("^[A-Za-z0-9_-]{16,64}$");
 
     private final MenuService menuService;
     private final SideDishService sideDishService;
@@ -61,6 +74,7 @@ public class CreateOrderUseCase {
     private final OrderCodeGenerator codeGenerator;
     private final PickupTimePolicy pickupTimePolicy;
     private final PhoneNumberNormalizer phoneNumberNormalizer;
+    private final OnlinePaymentAvailability onlinePaymentAvailability;
 
     /**
      * Cria um pedido e, se for de balcão, notifica a cozinha em tempo real.
@@ -75,12 +89,34 @@ public class CreateOrderUseCase {
      * quanto o pedido de fato custa.
      *
      * @throws InvalidPaymentModeException se o pedido for ONLINE com forma de pagamento diferente de PIX
+     * @throws PaymentNotAllowedException se o pedido for ONLINE e o pagamento online estiver indisponível
      * @throws com.pedacinhodemaria.shared.exception.MealNotFoundException se o mealId não existir ou não estiver ativo
      * @throws com.pedacinhodemaria.shared.exception.SideDishNotFoundException se o sideDishId não existir ou não estiver ativo
      * @throws com.pedacinhodemaria.shared.exception.ExtraNotFoundException se algum extraId não existir ou não estiver ativo
      * @throws com.pedacinhodemaria.shared.exception.InvalidPickupTimeException se o horário estiver fora da janela de funcionamento ou no passado
      */
     public OrderResponse execute(CreateOrderRequest request) {
+        return execute(request, null);
+    }
+
+    /**
+     * Criação idempotente. Com a chave (cabeçalho Idempotency-Key), repetir a MESMA tentativa devolve o pedido
+     * já criado, sem gravar outro e sem avisar a cozinha de novo: cobre o segundo clique, a nova tentativa depois
+     * de um timeout e duas requisições simultâneas (o índice único do banco decide quem grava). A mesma chave
+     * com outro conteúdo é recusada. Sem a chave o comportamento é o de sempre.
+     *
+     * @throws OrderIdempotencyException chave fora do formato (400) ou já usada para outro pedido (409)
+     */
+    public OrderResponse execute(CreateOrderRequest request, String idempotencyKey) {
+        String key = requireValidKey(idempotencyKey);
+        String fingerprint = key == null ? null : fingerprintOf(request);
+        if (key != null) {
+            Optional<Order> existing = orderRepository.findByIdempotencyKey(key);
+            if (existing.isPresent()) {
+                return replay(existing.get(), fingerprint);
+            }
+        }
+
         PaymentMode paymentMode = resolvePaymentMode(request);
 
         Meal meal = menuService.getActiveMealOrThrow(request.mealId());
@@ -113,11 +149,23 @@ public class CreateOrderUseCase {
                 .paymentMethod(request.paymentMethod())
                 .paymentMode(paymentMode)
                 .status(paymentMode == PaymentMode.ONLINE ? OrderStatus.PENDING_PAYMENT : OrderStatus.RECEIVED)
+                .idempotencyKey(key)
+                .idempotencyFingerprint(fingerprint)
                 .createdAt(Instant.now())
                 .updatedAt(Instant.now())
                 .build();
 
-        Order saved = orderRepository.save(order);
+        // Sem autorização válida o pedido segue normalmente; só não haverá aviso por WhatsApp.
+        order.setWhatsappConsent(WhatsAppConsent.evaluate(request.whatsappOptIn(), request.whatsappConsentTextVersion(),
+                request.orderType(), order.getPhoneNumber() != null, Instant.now()));
+
+        Order saved;
+        try {
+            saved = saveWithUniqueCode(order);
+        } catch (IdempotentReplay replay) {
+            // outra requisição com a mesma chave gravou primeiro: este pedido não existe, vale o dela
+            return replay(replay.winner, fingerprint);
+        }
         log.info("Pedido criado: {} — prato: {} + {} — total: {} — modo: {} — status: {}",
                 saved.getOrderCode(), saved.getMealName(), saved.getSideDishName(), saved.getTotalPrice(),
                 paymentMode, saved.getStatus());
@@ -135,6 +183,12 @@ public class CreateOrderUseCase {
         PaymentMode mode = request.paymentMode() != null ? request.paymentMode() : PaymentMode.AT_COUNTER;
         if (mode == PaymentMode.ONLINE && request.paymentMethod() != PaymentMethod.PIX) {
             throw new InvalidPaymentModeException("O pagamento online só aceita PIX");
+        }
+        // Sem provedor pronto o pedido nasceria PENDING_PAYMENT sem nunca poder ser pago nem chegar à cozinha.
+        if (mode == PaymentMode.ONLINE && !onlinePaymentAvailability.isAvailable()) {
+            log.warn("ORDER_ONLINE_REFUSED reason=ONLINE_PAYMENT_UNAVAILABLE");
+            throw new PaymentNotAllowedException(
+                    "O pagamento online está indisponível no momento. Escolha pagar no balcão.");
         }
         return mode;
     }
@@ -207,13 +261,77 @@ public class CreateOrderUseCase {
     }
 
     /**
-     * orderCode é gerado com SecureRandom em ~60 milhões de combinações
-     * (ver OrderCodeGenerator) — colisão é improvável, mas "improvável" não é
-     * "impossível", e uma colisão quebraria a garantia de unicidade do
-     * capability token. Tenta algumas vezes antes de desistir; se esgotar as
-     * tentativas, o índice único do Mongo (order_code_unique) ainda pega
-     * qualquer duplicata que escape daqui, lançando erro de integridade.
+     * orderCode é gerado com SecureRandom (ver OrderCodeGenerator) — colisão é muito improvável,
+     * mas uma colisão quebraria a garantia de unicidade do capability token. Tenta algumas vezes
+     * antes de desistir. A verificação aqui é só otimização: quem garante a unicidade é o índice
+     * único order_code_unique, tratado em saveWithUniqueCode.
      */
+    /**
+     * Duas requisições simultâneas podem sortear o mesmo código entre a verificação e a gravação;
+     * o índice único rejeita a segunda com DuplicateKeyException. Em vez de devolver 500, sorteia
+     * outro código e tenta de novo (tentativas limitadas). Só o índice de orderCode pode causar
+     * essa exceção na coleção de pedidos.
+     */
+    private Order saveWithUniqueCode(Order order) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return orderRepository.save(order);
+            } catch (DuplicateKeyException ex) {
+                if (order.getIdempotencyKey() != null) {
+                    Optional<Order> winner = orderRepository.findByIdempotencyKey(order.getIdempotencyKey());
+                    if (winner.isPresent()) {
+                        throw new IdempotentReplay(winner.get());
+                    }
+                }
+                if (attempt >= MAX_CODE_GENERATION_ATTEMPTS) {
+                    throw new IllegalStateException("Não foi possível gravar o pedido com um orderCode único após "
+                            + MAX_CODE_GENERATION_ATTEMPTS + " tentativas", ex);
+                }
+                log.warn("Colisão de orderCode na gravação (tentativa {}) — gerando outro código", attempt);
+                order.setOrderCode(generateUniqueOrderCode());
+            }
+        }
+    }
+
+    /** Sinal interno: a gravação perdeu a corrida para outra requisição com a mesma chave de idempotência. */
+    private static final class IdempotentReplay extends RuntimeException {
+        private final transient Order winner;
+
+        private IdempotentReplay(Order winner) {
+            super(null, null, false, false);
+            this.winner = winner;
+        }
+    }
+
+    private String requireValidKey(String idempotencyKey) {
+        if (idempotencyKey == null) {
+            return null;
+        }
+        if (!IDEMPOTENCY_KEY.matcher(idempotencyKey).matches()) {
+            throw OrderIdempotencyException.malformedKey();
+        }
+        return idempotencyKey;
+    }
+
+    /** Resumo do conteúdo do pedido; só o resumo é gravado, nunca o conteúdo em si. */
+    private static String fingerprintOf(CreateOrderRequest request) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(request.toString().getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 indisponível", ex);
+        }
+    }
+
+    private OrderResponse replay(Order existing, String fingerprint) {
+        if (fingerprint == null || !fingerprint.equals(existing.getIdempotencyFingerprint())) {
+            log.warn("ORDER_CREATE_IDEMPOTENCY_CONFLICT status={}", existing.getStatus());
+            throw OrderIdempotencyException.keyReusedWithAnotherOrder();
+        }
+        log.info("ORDER_CREATE_REPLAYED status={} mode={}", existing.getStatus(), existing.getPaymentMode());
+        return orderMapper.toResponse(existing);
+    }
+
     private String generateUniqueOrderCode() {
         for (int attempt = 0; attempt < MAX_CODE_GENERATION_ATTEMPTS; attempt++) {
             String candidate = codeGenerator.generate();

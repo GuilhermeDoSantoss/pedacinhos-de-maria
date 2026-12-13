@@ -37,3 +37,20 @@ build/
 /consumer-lambda/dist/
 /webhook-lambda/dist/
 /.gitignore.save
+
+### Node ###
+node_modules/
+npm-debug.log*
+coverage/
+
+### Segredos e configuração local ###
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+
+### Artefatos locais ###
+*.log
+*.tmp

@@ -11,5 +11,11 @@ import java.time.Instant;
  *
  * FakePaymentGateway ainda devolve o mesmo texto nos dois campos.
  */
-public record PaymentGatewayResponse(String providerTransactionId, String qrCode, String copyPaste, Instant expiresAt) {
+public record PaymentGatewayResponse(String providerTransactionId, String qrCode, String copyPaste, Instant expiresAt,
+                                     String checkoutUrl) {
+
+    /** Provedores que devolvem o código PIX direto, sem redirecionamento. */
+    public PaymentGatewayResponse(String providerTransactionId, String qrCode, String copyPaste, Instant expiresAt) {
+        this(providerTransactionId, qrCode, copyPaste, expiresAt, null);
+    }
 }

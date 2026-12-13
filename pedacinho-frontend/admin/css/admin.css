@@ -1,17 +1,19 @@
 /* Paleta idêntica à do kitchen-dashboard (mesmos hex de dashboard.css) —
    identidade visual consistente entre os 3 frontends, nenhuma cor nova. */
 :root {
-    --color-bg: #1F1614;
-    --color-surface: #2B1F1C;
-    --color-surface-elevated: #382924;
-    --color-text: #F5EAE6;
-    --color-text-muted: #B39C94;
-    --color-border: #4A362F;
-    --color-primary: #E08579;
+    --color-bg: #1D1311;
+    --color-surface: #2E1F1B;
+    --color-surface-elevated: #3D2A24;
+    --color-text: #F8EDE9;
+    --color-text-muted: #C4ACA3;
+    --color-border: #5A3F36;
+    /* V1: os mesmos tons da cozinha, mais vivos e com mais contraste. Nenhum matiz novo. */
+    --color-primary: #EC7B6C;
+    --color-primary-soft: #F6A597; /* o mesmo vermelho, mais claro: degradês e foco */
 
-    --color-pending: #D9A441;
-    --color-approved: #6B9080;
-    --color-rejected: #D1554A;
+    --color-pending: #E8AE3A;
+    --color-approved: #5FA588;
+    --color-rejected: #E0503F;
 }
 
 body {
@@ -246,4 +248,241 @@ body {
     .user-card { flex-direction: column; align-items: flex-start; }
     .user-card__actions { width: 100%; }
     .user-card__actions .btn { flex: 1; }
+}
+
+/* ==========================================================================
+   V1 — refinamento visual. Só apresentação: a mesma paleta com mais presença,
+   estados (pendente, aprovado, rejeitado) mais fáceis de reconhecer e
+   movimento curto. O movimento é CSS (transform/opacity); quem decide quando
+   acontece é js/motion.js, que só observa a tela — autenticação, filtros e
+   aprovações não mudam.
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+body {
+    background:
+        radial-gradient(820px 420px at 0% -10%, rgba(236, 123, 108, 0.12), transparent 60%),
+        var(--color-bg);
+    background-repeat: no-repeat;
+    min-height: 100vh;
+}
+:focus-visible { outline: 3px solid var(--color-primary-soft); outline-offset: 2px; }
+
+/* ---- Botões ---- */
+.btn {
+    position: relative;
+    overflow: hidden;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.18s ease, filter 0.15s ease, opacity 0.15s ease;
+}
+.btn::after,
+.filter-tab::after {
+    content: '';
+    position: absolute;
+    left: var(--press-x, 50%);
+    top: var(--press-y, 50%);
+    width: 12px;
+    height: 12px;
+    margin: -6px 0 0 -6px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 0;
+    pointer-events: none;
+}
+.is-pressed::after { animation: press-wave 0.45s ease-out; }
+@keyframes press-wave {
+    from { opacity: 0.25; transform: scale(1); }
+    to { opacity: 0; transform: scale(26); }
+}
+
+/* ---- Login ---- */
+.auth-gate { background: radial-gradient(520px 360px at 50% 18%, rgba(236, 123, 108, 0.16), transparent 70%); }
+.auth-card {
+    border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border));
+    border-top: 4px solid var(--color-primary);
+    border-radius: 18px;
+    box-shadow: 0 22px 48px rgba(0, 0, 0, 0.45);
+}
+.auth-card__title { font-size: 1.75rem; letter-spacing: -0.01em; }
+.auth-card__subtitle {
+    display: inline-block;
+    padding: 3px 12px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--color-pending) 18%, transparent);
+    border: 1px solid color-mix(in srgb, var(--color-pending) 50%, transparent);
+    color: var(--color-pending);
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+.auth-card { text-align: center; }
+.auth-form { text-align: left; }
+.form-group label { color: var(--color-text); }
+.form-group input { border-color: #8A756B; transition: border-color 0.15s ease, box-shadow 0.15s ease; } /* o tom neutro da cozinha: borda com contraste 3:1 (WCAG 1.4.11) */
+.form-group input:hover:not(:disabled) { border-color: color-mix(in srgb, var(--color-primary) 50%, var(--color-border)); }
+.form-group input:focus-visible {
+    outline: none;
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 4px rgba(236, 123, 108, 0.28);
+}
+.form-group input:disabled { opacity: 0.55; cursor: not-allowed; }
+.auth-form__submit {
+    background: linear-gradient(135deg, var(--color-primary-soft), var(--color-primary) 60%);
+    box-shadow: 0 8px 20px rgba(236, 123, 108, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    font-size: 1.05rem;
+}
+.auth-form__submit:hover:not(:disabled) { filter: brightness(1.07); box-shadow: 0 12px 26px rgba(236, 123, 108, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.28); }
+.auth-form__submit:disabled { box-shadow: none; }
+.auth-card .form-error,
+.panel-error {
+    padding: var(--space-sm) var(--space-md);
+    border-left: 4px solid var(--color-rejected);
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    background: rgba(224, 80, 63, 0.16);
+    color: #FFB1A6;
+    font-weight: 600;
+    text-align: left;
+}
+.panel-error.is-entering { animation: notice-enter 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes notice-enter {
+    from { opacity: 0; transform: translateY(-8px); }
+    to { opacity: 1; transform: none; }
+}
+
+/* ---- Painel ---- */
+.panel__header {
+    padding-bottom: var(--space-md);
+    border-bottom: 1px solid color-mix(in srgb, var(--color-primary) 25%, var(--color-border));
+}
+.panel__header h1 { letter-spacing: -0.01em; }
+.panel__owner-badge {
+    background: color-mix(in srgb, var(--color-pending) 20%, transparent);
+    border: 1px solid color-mix(in srgb, var(--color-pending) 55%, transparent);
+    color: var(--color-pending);
+    font-weight: 700;
+}
+.panel__logout { border: 1px solid var(--color-border); }
+.panel__logout:hover { border-color: var(--color-primary); background: color-mix(in srgb, var(--color-primary) 16%, var(--color-surface-elevated)); }
+.is-entering-view { animation: view-enter 0.38s cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes view-enter {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: none; }
+}
+
+/* ---- Filtros ---- */
+.filter-tabs {
+    padding: 6px;
+    border-radius: 14px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    width: fit-content;
+    max-width: 100%;
+}
+.filter-tab {
+    position: relative;
+    overflow: hidden;
+    min-height: 42px;
+    border-radius: 10px;
+    border-color: transparent;
+    background: transparent;
+    font-weight: 700;
+    transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+.filter-tab:hover { background: var(--color-surface-elevated); color: var(--color-text); }
+.filter-tab--active,
+.filter-tab--active:hover {
+    background: linear-gradient(135deg, var(--color-primary-soft), var(--color-primary) 60%);
+    color: #2A1512;
+    box-shadow: 0 6px 14px rgba(236, 123, 108, 0.32);
+}
+.filter-tab[data-status="PENDING"]::before,
+.filter-tab[data-status="APPROVED"]::before,
+.filter-tab[data-status="REJECTED"]::before {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 8px;
+    border-radius: 50%;
+    vertical-align: middle;
+}
+.filter-tab[data-status="PENDING"]::before { background: var(--color-pending); }
+.filter-tab[data-status="APPROVED"]::before { background: var(--color-approved); }
+.filter-tab[data-status="REJECTED"]::before { background: var(--color-rejected); }
+.filter-tab--active::before { box-shadow: 0 0 0 2px rgba(42, 21, 18, 0.55); }
+
+/* ---- Cartões de funcionários: a cor do estado na borda, no selo e num leve fundo ---- */
+.user-card {
+    --status-color: var(--color-border);
+    border: 1px solid var(--color-border);
+    border-left: 5px solid var(--status-color);
+    border-radius: 14px;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--status-color) 9%, var(--color-surface)), var(--color-surface) 45%);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.user-card:hover { box-shadow: 0 12px 26px rgba(0, 0, 0, 0.38); }
+.user-card:has(.status-badge--pending) { --status-color: var(--color-pending); }
+.user-card:has(.status-badge--approved) { --status-color: var(--color-approved); }
+.user-card:has(.status-badge--rejected) { --status-color: var(--color-rejected); }
+.user-card__name { font-size: 1.15rem; }
+.user-card__email { color: var(--color-text); opacity: 0.9; }
+.status-badge {
+    padding: 5px 14px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    color: #1F1310;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-color) 22%, transparent);
+}
+.status-badge--rejected { background: #D0412E; color: #fff; } /* vermelho um pouco mais fundo: texto branco com contraste AA */
+.btn--approve,
+.btn--reject { min-height: 44px; font-weight: 800; }
+.btn--approve {
+    background: linear-gradient(135deg, #7FC2A6, var(--color-approved) 60%);
+    color: #10201a;
+    box-shadow: 0 6px 14px rgba(95, 165, 136, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+.btn--reject {
+    background: transparent;
+    border: 2px solid var(--color-rejected);
+    color: #FF9A8C;
+}
+.btn--approve:hover:not(:disabled) { filter: brightness(1.08); box-shadow: 0 10px 20px rgba(95, 165, 136, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.28); }
+.btn--reject:hover:not(:disabled) { background: #D0412E; border-color: #D0412E; color: #fff; }
+.btn--approve:disabled,
+.btn--reject:disabled { opacity: 0.55; cursor: wait; box-shadow: none; }
+.empty-message {
+    padding: var(--space-xl) var(--space-md);
+    border: 1px dashed var(--color-border);
+    border-radius: 14px;
+}
+
+/* ---- Entradas controladas pelo motion.js (uma vez cada; depois a classe é removida) ---- */
+.user-card.is-entering { animation: card-enter 0.4s cubic-bezier(0.22, 1, 0.36, 1) both; animation-delay: calc(var(--enter-index, 0) * 55ms); }
+@keyframes card-enter {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: none; }
+}
+/* Ação concluída (aprovado/rejeitado): o cartão é destacado com a cor do novo estado e o selo dá um pulso. */
+.user-card.is-updated { animation: card-updated 1.6s ease-out both; }
+@keyframes card-updated {
+    0%, 35% { box-shadow: 0 0 0 3px var(--status-color), 0 12px 26px rgba(0, 0, 0, 0.4); }
+    100% { box-shadow: 0 0 0 0 transparent, 0 8px 20px rgba(0, 0, 0, 0.28); }
+}
+.user-card.is-updated .status-badge { animation: badge-pop 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes badge-pop {
+    0% { transform: scale(0.7); }
+    60% { transform: scale(1.12); }
+    100% { transform: scale(1); }
+}
+
+/* ---- Telas pequenas ---- */
+@media (max-width: 600px) {
+    .filter-tabs { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .user-card__actions { width: 100%; }
+    .user-card__actions .btn { flex: 1; }
+    .panel__header h1 { font-size: 1.25rem; }
 }

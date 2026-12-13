@@ -10,15 +10,26 @@ class ChargeCreationReadinessTest {
     @Test
     void theSimulatedGatewayIsReady() {
         FakePaymentGateway gateway = new FakePaymentGateway();
+
         assertThat(gateway.canCreateCharges()).isTrue();
         assertThat(gateway.unavailableReason()).isNull();
     }
 
     @Test
-    void theMercadoPagoGatewayIsNotReadyWhileThePayerEmailRequirementIsNotMet() {
-        MercadoPagoPaymentGateway gateway =
-                new MercadoPagoPaymentGateway(RestClient.builder(), "https://api.mercadopago.com", "token");
+    void theOpenPixGatewayIsReadyOnlyWithCredentialAndHttpsAddress() {
+        assertThat(new OpenPixPaymentGateway(RestClient.builder(), "https://api.woovi-sandbox.com", "app-id-ficticio")
+                .canCreateCharges()).isTrue();
+        assertThat(new OpenPixPaymentGateway(RestClient.builder(), "https://api.woovi-sandbox.com", " ")
+                .canCreateCharges()).isFalse();
+        assertThat(new OpenPixPaymentGateway(RestClient.builder(), "http://api.woovi-sandbox.com", "app-id-ficticio")
+                .canCreateCharges()).isFalse();
+    }
+
+    @Test
+    void theUnavailableGatewayIsNeverReady() {
+        UnavailablePaymentGateway gateway = new UnavailablePaymentGateway();
+
         assertThat(gateway.canCreateCharges()).isFalse();
-        assertThat(gateway.unavailableReason()).contains("payer.email");
+        assertThat(gateway.unavailableReason()).isNotBlank();
     }
 }

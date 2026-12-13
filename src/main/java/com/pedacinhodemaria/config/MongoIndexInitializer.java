@@ -6,6 +6,7 @@ import org.bson.Document;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import com.pedacinhodemaria.modules.order.domain.ReadyNotification;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.index.Index;
 import org.springframework.data.mongodb.core.index.IndexOperations;
@@ -40,6 +41,7 @@ public class MongoIndexInitializer implements ApplicationRunner {
     private static final String CREATED_AT_FIELD = "createdAt";
 
     // Confirmado em User.java: @Document(collection = "users").
+    static final String ORDER_IDEMPOTENCY_INDEX = "idempotency_key_unique";
     private static final String USERS_COLLECTION = "users";
     private static final String EMAIL_FIELD = "email";
 
@@ -52,6 +54,16 @@ public class MongoIndexInitializer implements ApplicationRunner {
     @Value("${app.order-retention-days}")
     private int orderRetentionDays;
 
+    // Registros de aviso de "pedido pronto" (ready_notifications). Limpeza DESLIGADA por padrão.
+    static final String READY_NOTIFICATIONS_TTL_INDEX = "claimedAt_ttl";
+    private static final String CLAIMED_AT_FIELD = "claimedAt";
+
+    @Value("${app.whatsapp.notification-retention.enabled:false}")
+    private boolean readyNotificationRetentionEnabled;
+
+    @Value("${app.whatsapp.notification-retention.extra-days:1}")
+    private int readyNotificationRetentionExtraDays;
+
     /**
      * INSTRUMENTAÇÃO TEMPORÁRIA (investigação de cold start): mede a
      * duração total das operações abaixo.
@@ -61,7 +73,9 @@ public class MongoIndexInitializer implements ApplicationRunner {
         long start = System.nanoTime();
 
         ensureOrderTtlIndex();
+        ensureReadyNotificationRetention(orderRetentionDays);
         ensureOrderCodeUniqueIndex();
+        ensureOrderIdempotencyKeyUniqueIndex();
         ensureMealDisplayOrderIndex();
         ensureSideDishDisplayOrderIndex();
         ensureExtraDisplayOrderIndex();
@@ -91,9 +105,77 @@ public class MongoIndexInitializer implements ApplicationRunner {
                     .on(CREATED_AT_FIELD, org.springframework.data.domain.Sort.Direction.ASC)
                     .expire(expireAfterSeconds));
             log.info("Índice TTL criado em orders.createdAt — retenção de {} dias", orderRetentionDays);
+        } else if (hasExpiration(indexOps, CREATED_AT_FIELD + "_ttl", expireAfterSeconds)) {
+            // Sem collMod quando nada muda: o usuário da aplicação no Atlas não precisa de privilégio de dbAdmin
+            // para subir. collMod só roda quando ORDER_RETENTION_DAYS realmente muda.
+            log.info("Índice TTL de orders.createdAt já com {} dias — nada a alterar", orderRetentionDays);
         } else {
-            updateRetentionDays(orderRetentionDays);
+            applyOrderRetention(orderRetentionDays);
         }
+    }
+
+    /** true quando o índice existe e já expira exatamente nesse prazo (prazo desconhecido conta como diferente). */
+    static boolean hasExpiration(IndexOperations indexOps, String indexName, long expireAfterSeconds) {
+        return indexOps.getIndexInfo().stream()
+                .filter(info -> indexName.equals(info.getName()))
+                .findFirst()
+                .flatMap(info -> info.getExpireAfter())
+                .map(current -> current.getSeconds() == expireAfterSeconds)
+                .orElse(false);
+    }
+
+    /**
+     * Retenção de ready_notifications. O registro é o que impede um segundo aviso sem confirmação ENQUANTO o
+     * pedido existe; depois que o pedido expira não há mais o que enviar (o envio exige o pedido em READY), e só
+     * então o registro pode sair. Por isso o prazo nunca é configurado sozinho: é sempre a retenção do pedido
+     * mais uma folga de dias inteiros, contada a partir de claimedAt, que é posterior à criação do pedido e é
+     * renovado a cada nova tentativa. Registros sem claimedAt nunca expiram.
+     *
+     * Desligada (padrão): nenhum registro é apagado; se o índice de expiração existir, é removido e os registros
+     * ficam. Ligada: cria o índice ou ajusta o prazo no lugar (collMod), sem recriar nada.
+     */
+    void ensureReadyNotificationRetention(int orderDays) {
+        IndexOperations indexOps = mongoTemplate.indexOps(ReadyNotification.COLLECTION);
+        boolean indexExists = indexOps.getIndexInfo().stream()
+                .anyMatch(info -> READY_NOTIFICATIONS_TTL_INDEX.equals(info.getName()));
+
+        if (!readyNotificationRetentionEnabled) {
+            if (indexExists) {
+                indexOps.dropIndex(READY_NOTIFICATIONS_TTL_INDEX);
+                log.warn("READY_NOTIFICATION_RETENTION enabled=false action=EXPIRATION_REMOVED");
+            }
+            return;
+        }
+
+        long expireAfterSeconds = readyNotificationExpireSeconds(orderDays, readyNotificationRetentionExtraDays);
+        if (!indexExists) {
+            indexOps.ensureIndex(new Index()
+                    .named(READY_NOTIFICATIONS_TTL_INDEX)
+                    .on(CLAIMED_AT_FIELD, org.springframework.data.domain.Sort.Direction.ASC)
+                    .expire(expireAfterSeconds));
+        } else if (!hasExpiration(indexOps, READY_NOTIFICATIONS_TTL_INDEX, expireAfterSeconds)) {
+            mongoTemplate.getDb().runCommand(new Document("collMod", ReadyNotification.COLLECTION)
+                    .append("index", new Document("keyPattern", new Document(CLAIMED_AT_FIELD, 1))
+                            .append("expireAfterSeconds", expireAfterSeconds)));
+        }
+        log.info("READY_NOTIFICATION_RETENTION enabled=true orderDays={} extraDays={}", orderDays,
+                readyNotificationRetentionExtraDays);
+    }
+
+    /**
+     * Prazo do registro: sempre maior que o do pedido. Valores abaixo dos mínimos de ReadyNotification impedem a
+     * inicialização; é deles que sai a janela de primeiro envio do caso de uso (ReadyNotification.FIRST_SEND_WINDOW).
+     */
+    static long readyNotificationExpireSeconds(int orderDays, int extraDays) {
+        if (orderDays < ReadyNotification.MIN_ORDER_RETENTION_DAYS) {
+            throw new IllegalStateException("app.order-retention-days deve ser de pelo menos "
+                    + ReadyNotification.MIN_ORDER_RETENTION_DAYS + " dia(s) para ligar a limpeza dos registros de aviso.");
+        }
+        if (extraDays < ReadyNotification.MIN_RETENTION_EXTRA_DAYS) {
+            throw new IllegalStateException("app.whatsapp.notification-retention.extra-days deve ser de pelo menos "
+                    + ReadyNotification.MIN_RETENTION_EXTRA_DAYS + " dia(s): o registro do aviso não pode expirar antes do pedido.");
+        }
+        return Duration.ofDays((long) orderDays + extraDays).toSeconds();
     }
 
     /**
@@ -102,6 +184,12 @@ public class MongoIndexInitializer implements ApplicationRunner {
      * "30/60/90 dias" na tela de configurações, este é o método a chamar.
      */
     public void updateRetentionDays(int days) {
+        applyOrderRetention(days);
+        // O registro do aviso acompanha o pedido: nunca fica com prazo menor que o dele.
+        ensureReadyNotificationRetention(days);
+    }
+
+    private void applyOrderRetention(int days) {
         long expireAfterSeconds = Duration.ofDays(days).toSeconds();
         Document collMod = new Document("collMod", ORDERS_COLLECTION)
                 .append("index", new Document("keyPattern", new Document(CREATED_AT_FIELD, 1))
@@ -113,6 +201,16 @@ public class MongoIndexInitializer implements ApplicationRunner {
     private void ensureOrderCodeUniqueIndex() {
         mongoTemplate.indexOps(ORDERS_COLLECTION).ensureIndex(
                 new Index().named("order_code_unique").on("order_code", org.springframework.data.domain.Sort.Direction.ASC).unique());
+    }
+
+    /**
+     * Uma chave de idempotência identifica no máximo um pedido. Esparso: pedidos sem a chave (os antigos e os
+     * criados sem o cabeçalho Idempotency-Key) não entram no índice e continuam sem restrição entre si.
+     */
+    void ensureOrderIdempotencyKeyUniqueIndex() {
+        mongoTemplate.indexOps(ORDERS_COLLECTION).ensureIndex(
+                new Index().named(ORDER_IDEMPOTENCY_INDEX)
+                        .on("idempotency_key", org.springframework.data.domain.Sort.Direction.ASC).unique().sparse());
     }
 
     private void ensureMealDisplayOrderIndex() {

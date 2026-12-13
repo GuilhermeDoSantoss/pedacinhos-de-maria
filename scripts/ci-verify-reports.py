@@ -5,12 +5,14 @@ O Maven retorna sucesso quando nenhum teste é selecionado ou quando um teste se
 Este verificador lê os relatórios do Surefire e falha se, para a classe pedida:
   - o relatório não existe (o teste não rodou);
   - tests = 0, ou failures/errors/skipped diferentes de zero;
+  - o total de testes for diferente do esperado (--expect-tests N): pega teste removido, desativado ou duplicado;
   - faltar um texto exigido no log do teste (--require-log), por exemplo STARTUP_MONGO_INDEXES;
   - o log do driver mencionar QUALQUER servidor diferente de 127.0.0.1 (sempre verificado);
   - não houver nenhuma conexão registrada em 127.0.0.1 (quando --require-connection).
 
 Uso:
   python3 scripts/ci-verify-reports.py --class PaymentReservationMongoIT
+  python3 scripts/ci-verify-reports.py --class WhatsAppWebhookMongoIntegrationTest --expect-tests 10
   python3 scripts/ci-verify-reports.py --class com.pedacinhodemaria.PedacinhoBackendApplicationTests \
       --require-log STARTUP_MONGO_INDEXES --require-connection
 Saída 0 = aprovado, 1 = reprovado. Não usa rede nem credenciais.
@@ -42,10 +44,22 @@ def load_suites(reports_dir, cls, problems):
     return found
 
 
+def positive_int(value):
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("precisa ser um inteiro: %r" % value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("precisa ser maior que zero: %d" % number)
+    return number
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--reports", default="target/surefire-reports")
     parser.add_argument("--class", dest="cls", required=True, help="nome simples ou qualificado da classe de teste")
+    parser.add_argument("--expect-tests", type=positive_int, metavar="N",
+                        help="número exato de testes que a classe deve ter executado")
     parser.add_argument("--require-log", action="append", default=[], metavar="TEXTO")
     parser.add_argument("--require-connection", action="store_true")
     args = parser.parse_args()
@@ -67,6 +81,8 @@ def main():
 
     if suites and tests < 1:
         problems.append("%s: 0 testes executados" % args.cls)
+    elif suites and args.expect_tests is not None and tests != args.expect_tests:
+        problems.append("%s: %d teste(s) executado(s), esperado %d" % (args.cls, tests, args.expect_tests))
     if failures or errors:
         problems.append("%s: failures=%d errors=%d" % (args.cls, failures, errors))
     if skipped:

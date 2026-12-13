@@ -36,6 +36,7 @@ public interface PaymentMapper {
                 payment.getCopyPaste(),
                 payment.isReviewRequired(),
                 payment.getExpiresAt(),
-                customerVisibleCreatedAt);
+                customerVisibleCreatedAt,
+                payment.getCheckoutUrl());
     }
 }

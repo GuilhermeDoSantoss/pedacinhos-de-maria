@@ -1,5 +1,7 @@
 # ADR 0008 — Reserva de pagamento antes da chamada ao provedor
 
+> **Situação (dez/2026):** em vigor. O provedor passou a ser a OpenPix (ADR-0010); a chave de idempotência é o `correlationID`, igual ao `paymentId`.
+
 ## Contexto
 A criação da cobrança chamava o Mercado Pago antes de qualquer registro local, com um `paymentId` novo a cada
 chamada (que também é a `X-Idempotency-Key`). Um timeout ou uma queda depois do provedor aceitar a requisição

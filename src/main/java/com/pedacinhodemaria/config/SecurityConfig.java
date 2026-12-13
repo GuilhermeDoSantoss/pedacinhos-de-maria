@@ -89,6 +89,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/drinks/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/payments/availability").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/orders/*/whatsapp-ready-message").hasAnyRole("KITCHEN", "OWNER")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/orders/*/whatsapp-opt-out").hasAnyRole("KITCHEN", "OWNER")
                         .requestMatchers("/api/v1/orders/**").permitAll()
                         .requestMatchers("/api/v1/kitchen/**").hasAnyRole("KITCHEN", "OWNER")
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/register").permitAll()
@@ -104,6 +105,10 @@ public class SecurityConfig {
                         // Autenticação real é a assinatura HMAC (HmacAuthenticationFilter,
                         // ver javadoc da classe) — não JWT/role. Ver ponto 7 do javadoc acima.
                         .requestMatchers(HttpMethod.POST, "/internal/payments/**").permitAll()
+                        // Webhook da Meta: sem JWT, só estes dois métodos neste caminho exato. O POST é autenticado pela
+                        // assinatura HMAC (WhatsAppWebhookFilter) e o GET pelo verify token (WhatsAppWebhookController).
+                        .requestMatchers(HttpMethod.GET, "/webhooks/whatsapp").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/webhooks/whatsapp").permitAll()
                         .requestMatchers("/swagger-ui/**", "/v3/api-docs/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/uploads/**").permitAll()
                         .anyRequest().denyAll()

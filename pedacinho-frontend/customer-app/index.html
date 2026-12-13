@@ -2,12 +2,17 @@
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1">
+    <!-- CSP: só scripts do próprio site (os únicos handlers inline, "return false" dos formulários, são liberados por hash), fontes do
+         Google, API e WebSocket do backend. http/ws na porta 8080 é só para desenvolvimento local: numa página https o
+         navegador bloqueia essas conexões como conteúdo misto. Ao mudar scripts, estilos inline ou hosts, atualizar
+         aqui e o teste de CSP da suíte. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; font-src https://fonts.gstatic.com; style-src 'self' https://fonts.googleapis.com; manifest-src 'self'; script-src 'self'; img-src 'self' data: https://pedacinho-de-maria.onrender.com; connect-src https://pedacinho-de-maria.onrender.com https://pedacinho-backend-hml.onrender.com wss://pedacinho-backend-hml.onrender.com wss://pedacinho-de-maria.onrender.com http://*:8080 ws://*:8080">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Peça seu prato no Pedacinhos de Maria">
     <title>Pedacinhos de Maria</title>
-    <link rel="stylesheet" href="css/reset.css">
-    <link rel="stylesheet" href="css/variables.css">
-    <link rel="stylesheet" href="css/main.css">
+    <link rel="stylesheet" href="css/reset.css?v=20261213">
+    <link rel="stylesheet" href="css/variables.css?v=20261213">
+    <link rel="stylesheet" href="css/main.css?v=20261213">
 </head>
 <body>
 <div id="app">
@@ -146,6 +151,15 @@
                        placeholder="(21) 99999-9999" maxlength="15" autocomplete="tel">
                 <p id="phone-error" class="form-error hidden"></p>
             </div>
+            <!-- Autorização opcional para o aviso por WhatsApp. Começa desmarcada, não é pré-preenchida e o pedido
+                 pode ser feito sem marcá-la. O texto abaixo é o da versão v1 (ver js/utils/whatsappConsent.js). -->
+            <div class="form-field consent">
+                <label class="consent__option" for="input-whatsapp-consent">
+                    <input id="input-whatsapp-consent" type="checkbox" aria-describedby="whatsapp-consent-note">
+                    <span id="whatsapp-consent-text">Quero receber pelo WhatsApp um aviso do Pedacinhos de Maria quando meu pedido estiver pronto para retirada.</span>
+                </label>
+                <p id="whatsapp-consent-note" class="consent__note">Usaremos seu telefone só para esse aviso. Você pode fazer o pedido sem marcar.</p>
+            </div>
             <div class="step__actions">
                 <button id="phone-back" type="button" class="btn btn--secondary">Voltar</button>
                 <button id="phone-continue" type="button" class="btn btn--primary">Continuar</button>
@@ -186,11 +200,11 @@
             <div id="payment-mode-view">
                 <h2 class="step__title">Como deseja pagar?</h2>
                 <div class="payment-mode-options" role="group" aria-label="Onde deseja pagar">
-                    <button id="payment-mode-online" type="button" class="payment-mode">
+                    <button id="payment-mode-online" type="button" class="payment-mode" disabled aria-disabled="true">
                         <span class="payment-mode__icon" aria-hidden="true">📱</span>
                         <span class="payment-mode__text">
                             <span class="payment-mode__title">Pagar agora com PIX</span>
-                            <span class="payment-mode__description">Copie o código e pague no app do seu banco</span>
+                            <span class="payment-mode__description">Você copia o código PIX aqui e paga no app do seu banco</span>
                         </span>
                         <span class="payment-mode__chevron" aria-hidden="true">›</span>
                     </button>
@@ -203,6 +217,7 @@
                         <span class="payment-mode__chevron" aria-hidden="true">›</span>
                     </button>
                 </div>
+                <p id="payment-online-note" class="step__subtitle hidden" role="status" aria-live="polite"></p>
             </div>
 
             <div id="payment-counter-view" class="hidden">
@@ -257,6 +272,8 @@
     </main>
 </div>
 
-<script type="module" src="js/main.js"></script>
+<script type="module" src="js/main.js?v=20261213"></script>
+<!-- V1: só apresentação (entradas, retorno de toque e de seleção, progresso). O pedido funciona inteiro sem este arquivo. -->
+<script type="module" src="js/ui/motion.js?v=20261213"></script>
 </body>
 </html>

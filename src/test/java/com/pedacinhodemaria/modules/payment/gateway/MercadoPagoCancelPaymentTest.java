@@ -13,6 +13,7 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 import java.net.SocketTimeoutException;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -57,13 +58,25 @@ class MercadoPagoCancelPaymentTest {
                 .andRespond(response);
     }
 
+    /**
+     * Order do Checkout Pro como o provedor a devolve: a transação acompanha o estado da order e, quando a order
+     * está paga, é um PIX creditado com o valor pago igual ao da order (a evidência que a aprovação exige).
+     */
     private void expectFetch(String status, String detail) {
+        boolean paid = "processed".equals(status) && "accredited".equals(detail);
+        expectFetch(CheckoutProFixtures.fetched(status, detail, status, detail, "pix", "bank_transfer",
+                paid ? "30.90" : null), paid);
+    }
+
+    private void expectFetch(Map<String, Object> order, boolean withTotalPaid) {
+        order.put("id", "ORD1");
+        order.put("external_reference", "p1");
+        if (withTotalPaid) {
+            order.put("total_paid_amount", "30.90");
+        }
         server.expect(requestTo(ORDER_URL))
                 .andExpect(method(HttpMethod.GET))
-                .andRespond(withSuccess("""
-                        {"id":"ORD1","external_reference":"p1","status":"%s","status_detail":"%s",
-                         "total_amount":"30.90","currency":"BRL","transactions":{"payments":[{"id":"PAY1"}]}}
-                        """.formatted(status, detail), MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess(CheckoutProFixtures.json(order), MediaType.APPLICATION_JSON));
     }
 
     @Test
@@ -93,6 +106,18 @@ class MercadoPagoCancelPaymentTest {
 
         // Pago durante o cancelamento continua sendo reconhecido como pago.
         assertThat(result.state()).isEqualTo(expected);
+        server.verify();
+    }
+
+    @Test
+    void conflito409SeguidoDeConsultaDeOrderPagaPorOutroMeioNaoEhAprovacao() {
+        expectCancelRequest(withStatus(HttpStatus.CONFLICT));
+        expectFetch(CheckoutProFixtures.fetched("processed", "accredited", "processed", "accredited",
+                "visa", "credit_card", "30.90"), true);
+
+        PaymentGatewayStatus result = gateway.cancelPayment("ORD1");
+
+        assertThat(result.state()).isEqualTo(PaymentEventType.PROVIDER_ACCEPTED);
         server.verify();
     }
 

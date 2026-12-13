@@ -2,7 +2,7 @@
   "name": "pedacinho-webhook-lambda",
   "version": "1.0.0",
   "private": true,
-  "description": "Recebe webhooks de pagamento, valida autenticidade/timestamp, normaliza e publica na fila SQS interna.",
+  "description": "Recebe webhooks de pagamento da OpenPix, valida a assinatura RSA-SHA256, normaliza e publica na fila SQS interna.",
   "main": "dist/handler.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -10,7 +10,8 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "@aws-sdk/client-sqs": "^3.637.0"
+    "@aws-sdk/client-sqs": "^3.637.0",
+    "esbuild": "0.28.2"
   },
   "devDependencies": {
     "@types/aws-lambda": "^8.10.145",
@@ -23,6 +24,8 @@
   "jest": {
     "preset": "ts-jest",
     "testEnvironment": "node",
-    "roots": ["<rootDir>/test"]
+    "roots": [
+      "<rootDir>/test"
+    ]
   }
 }

@@ -1,16 +1,20 @@
 package com.pedacinhodemaria.shared.exception;
 
+import org.springframework.http.HttpStatus;
+
 /**
- * Lançada ao tentar enviar uma mensagem de WhatsApp para um pedido que não
- * tem telefone cadastrado (ex.: pedido DINE_IN, onde phoneNumber é sempre
- * null por regra de negócio — ver Order.needsDisposableCutlery para o mesmo
- * raciocínio de campo condicional). Mesmo padrão de exceção de domínio já
- * usado em OrderNotFoundException/InvalidPhoneNumberException — ajuste o
- * mapeamento para HTTP no seu @ControllerAdvice existente do mesmo jeito que
- * as outras exceções deste pacote já são tratadas.
+ * Lançada ao tentar enviar WhatsApp para um pedido sem telefone de contato utilizável
+ * (ex.: pedido DINE_IN, em que o telefone é sempre nulo, ou número fora do formato esperado).
+ * Regra de negócio: responde 422 em vez de erro interno.
  */
-public class PhoneNumberNotAvailableException extends RuntimeException {
+public class PhoneNumberNotAvailableException extends BusinessException {
+
     public PhoneNumberNotAvailableException(String orderCode) {
-        super("Pedido " + orderCode + " não possui telefone de contato cadastrado");
+        super("Pedido " + orderCode + " não possui telefone de contato válido cadastrado");
+    }
+
+    @Override
+    public HttpStatus getHttpStatus() {
+        return HttpStatus.UNPROCESSABLE_ENTITY;
     }
 }

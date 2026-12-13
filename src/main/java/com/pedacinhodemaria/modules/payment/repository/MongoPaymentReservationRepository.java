@@ -186,6 +186,7 @@ public class MongoPaymentReservationRepository implements PaymentReservationRepo
                 .set("providerTransactionId", charge.providerTransactionId())
                 .set("qrCode", charge.qrCode())
                 .set("copyPaste", charge.copyPaste())
+                .set("checkoutUrl", charge.checkoutUrl())
                 .set("readyAt", readyAt)
                 .set("expiresAt", expiresAt)
                 .set("updatedAt", now)

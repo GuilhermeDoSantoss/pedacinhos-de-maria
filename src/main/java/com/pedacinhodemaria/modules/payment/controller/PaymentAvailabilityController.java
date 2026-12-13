@@ -11,8 +11,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.time.Duration;
-
 /** Consulta pública, somente leitura e sem dados pessoais, usada antes de oferecer o PIX ao cliente. */
 @RestController
 @RequestMapping("/api/v1/payments/availability")
@@ -26,7 +24,7 @@ public class PaymentAvailabilityController {
     @Operation(summary = "Informa se o pagamento online (PIX) está disponível")
     public ResponseEntity<PaymentAvailabilityResponse> get() {
         return ResponseEntity.ok()
-                .cacheControl(CacheControl.maxAge(Duration.ofSeconds(15)).cachePublic())
+                .cacheControl(CacheControl.noStore())
                 .body(new PaymentAvailabilityResponse(availability.isAvailable()));
     }
 }
