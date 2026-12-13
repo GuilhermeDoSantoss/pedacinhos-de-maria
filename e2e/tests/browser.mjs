@@ -204,6 +204,31 @@ export function registerBrowser(ctx) {
             }
         });
 
+        it('cliente: backend acordando (503 duas vezes) mostra aviso e carrega o cardápio sem recarregar a página', async () => {
+            const context = await browser.newContext({ viewport: VIEWPORTS.celular, locale: 'pt-BR' });
+            const page = await context.newPage();
+            let menuCalls = 0;
+            try {
+                await page.route('**/api/v1/menu', (route) => {
+                    menuCalls += 1;
+                    return menuCalls <= 2
+                        ? route.fulfill({ status: 503, contentType: 'application/json', body: '{"status":503}' })
+                        : route.continue();
+                });
+                await page.goto(`${FRONT}/customer-app/index.html`);
+                await page.waitForSelector('#menu-loading:has-text("iniciando")', { timeout: 10_000 });
+                await page.locator('.meal-card').first().waitFor({ timeout: 30_000 });
+                assert.equal(menuCalls, 3, 'duas falhas transitórias e uma tentativa bem-sucedida, sem repetição infinita');
+                assert.equal(await page.isVisible('#menu-error'), false);
+                assert.equal(await page.isVisible('#menu-loading'), false);
+            } catch (err) {
+                await shot(page, 'cliente-backend-acordando');
+                throw err;
+            } finally {
+                await context.close();
+            }
+        });
+
         it('cliente: erro HTTP ao enviar o pedido mostra mensagem compreensível e reabilita o botão', async () => {
             const context = await browser.newContext({ viewport: VIEWPORTS.celular, timezoneId: noonTimezone(), locale: 'pt-BR' });
             const page = await context.newPage();
@@ -213,8 +238,11 @@ export function registerBrowser(ctx) {
                     : route.continue()));
                 await fillCustomerOrder(page, `Erro HTTP ${Date.now()}`);
                 await page.click('#notes-submit');
-                await page.waitForSelector('#notes-error:not(:empty), #payment-error:not(:empty), [role="alert"]:not(:empty)', { timeout: 15_000 });
-                const message = await page.locator('#notes-error, [role="alert"]').allTextContents();
+                // Só mensagens VISÍVEIS: o aviso de falha do cardápio (#menu-error, role="alert") existe oculto na página.
+                const visibleErrors = page.locator('#notes-error:not(:empty), #payment-error:not(:empty), [role="alert"]:not(:empty)')
+                    .filter({ visible: true });
+                await visibleErrors.first().waitFor({ timeout: 15_000 });
+                const message = await visibleErrors.allTextContents();
                 assert.ok(message.join(' ').trim().length > 10, 'mensagem para o cliente');
                 assert.doesNotMatch(message.join(' '), /Exception|stack|undefined|null/i);
                 await waitFor(async () => !(await page.isDisabled('#notes-submit')), { timeoutMs: 10_000, label: 'botão reabilitado' });

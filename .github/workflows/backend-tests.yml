@@ -260,6 +260,16 @@ jobs:
         shell: bash
         run: bash "$RUNNER_TEMP/run-suite.sh" landing-page npm run test:landing
 
+      # Incidente de 13/12/2026: um import quebrado derrubou o Customer App inteiro. Resolve os imports e os assets
+      # dos quatro frontends.
+      - name: Imports e assets dos quatro frontends
+        working-directory: pedacinho-frontend
+        shell: bash
+        run: bash "$RUNNER_TEMP/run-suite.sh" imports npm run test:imports
+
+      - name: Janela do keep-alive (decisão de horário)
+        run: bash scripts/keep-alive-window-selftest.sh
+
       - name: Webhook Lambda (testes, lint e build)
         working-directory: webhook-lambda
         run: |
