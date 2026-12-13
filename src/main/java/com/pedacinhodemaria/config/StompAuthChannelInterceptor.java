@@ -3,16 +3,19 @@ package com.pedacinhodemaria.config;
 import com.pedacinhodemaria.modules.auth.security.JwtService;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.lang.NonNull;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.MessagingException;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
+import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ChannelInterceptor;
+import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -21,6 +24,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 
 import java.security.Principal;
+import java.time.Clock;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -65,7 +70,6 @@ import java.util.regex.Pattern;
  * do CONNECT.
  */
 @Component
-@RequiredArgsConstructor
 @Slf4j
 public class StompAuthChannelInterceptor implements ChannelInterceptor {
 
@@ -97,8 +101,36 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
     private static final int MAX_ORDER_TOPICS_PER_SESSION = 3;
 
     private final JwtService jwtService;
+    private final Clock clock;
 
     private final Map<String, Set<String>> orderTopicsBySession = new ConcurrentHashMap<>();
+
+    // Expiração do JWT apresentado no CONNECT, por sessão autenticada (epoch ms). O token só é validado no CONNECT;
+    // sem isto uma sessão da cozinha aberta continuaria recebendo /topic/kitchen-orders (com telefone do cliente)
+    // depois de o token vencer. Sessões anônimas (Customer App) não entram aqui e não expiram.
+    private final Map<String, Long> authExpiresAtBySession = new ConcurrentHashMap<>();
+
+    private final ChannelInterceptor outboundInterceptor = new ChannelInterceptor() {
+        @Override
+        public Message<?> preSend(@NonNull Message<?> message, @NonNull MessageChannel channel) {
+            return expireOutbound(message);
+        }
+    };
+
+    public StompAuthChannelInterceptor(JwtService jwtService) {
+        this(jwtService, Clock.systemUTC());
+    }
+
+    @Autowired
+    public StompAuthChannelInterceptor(JwtService jwtService, Clock clock) {
+        this.jwtService = jwtService;
+        this.clock = clock;
+    }
+
+    /** Interceptor do clientOutboundChannel: nenhuma entrega a uma sessão cujo token já venceu. */
+    public ChannelInterceptor outboundInterceptor() {
+        return outboundInterceptor;
+    }
 
     @Override
     public Message<?> preSend(@NonNull Message<?> message, @NonNull MessageChannel channel) {
@@ -108,6 +140,12 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
         }
 
         StompCommand command = accessor.getCommand();
+        if (command != StompCommand.CONNECT && command != StompCommand.STOMP && command != StompCommand.DISCONNECT
+                && isAuthExpired(accessor.getSessionId())) {
+            // O Spring responde ERROR e fecha a conexão; o Kitchen Dashboard vê a queda e volta ao login.
+            log.info("STOMP_SESSION_EXPIRED direction=inbound frame={}", command);
+            throw new MessagingException("Sessão expirada");
+        }
         if (command == StompCommand.CONNECT || command == StompCommand.STOMP) {
             handleConnect(accessor);
         } else if (command == StompCommand.SUBSCRIBE) {
@@ -122,6 +160,28 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
     @EventListener
     public void onSessionDisconnect(SessionDisconnectEvent event) {
         orderTopicsBySession.remove(event.getSessionId());
+        authExpiresAtBySession.remove(event.getSessionId());
+    }
+
+    private boolean isAuthExpired(String sessionId) {
+        Long expiresAt = sessionId == null ? null : authExpiresAtBySession.get(sessionId);
+        return expiresAt != null && clock.millis() >= expiresAt;
+    }
+
+    private Message<?> expireOutbound(Message<?> message) {
+        if (!SimpMessageType.MESSAGE.equals(SimpMessageHeaderAccessor.getMessageType(message.getHeaders()))) {
+            return message;
+        }
+        String sessionId = SimpMessageHeaderAccessor.getSessionId(message.getHeaders());
+        if (!isAuthExpired(sessionId)) {
+            return message;
+        }
+        // Troca a entrega por um ERROR: o StompSubProtocolHandler envia o frame e fecha a sessão WebSocket.
+        log.info("STOMP_SESSION_EXPIRED direction=outbound");
+        StompHeaderAccessor error = StompHeaderAccessor.create(StompCommand.ERROR);
+        error.setSessionId(sessionId);
+        error.setMessage("Sessão expirada");
+        return MessageBuilder.createMessage(new byte[0], error.getMessageHeaders());
     }
 
     private void handleConnect(StompHeaderAccessor accessor) {
@@ -138,6 +198,10 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
             Authentication authentication = new UsernamePasswordAuthenticationToken(
                     email, null, List.of(new SimpleGrantedAuthority("ROLE_" + role)));
             accessor.setUser(authentication);
+            Date expiration = claims.getExpiration();
+            if (accessor.getSessionId() != null && expiration != null) {
+                authExpiresAtBySession.put(accessor.getSessionId(), expiration.getTime());
+            }
         } catch (JwtException | IllegalArgumentException ex) {
             log.debug("CONNECT STOMP rejeitado: {}", ex.getClass().getSimpleName());
             throw new MessagingException("Token inválido ou expirado");
