@@ -35,9 +35,11 @@ import java.util.regex.Pattern;
 public class RateLimitFilter extends OncePerRequestFilter {
 
     /**
-     * releaseKeyOnNotFound: depois de atender a requisição, se a resposta for 404 a chave é liberada
-     * do limitador. Um código de pedido inexistente (ou pedido ainda sem pagamento) não custa nada ao
-     * provedor e não deve ocupar vaga rastreada; assim, encher o mapa exige códigos VÁLIDOS.
+     * releaseKeyOnNotFound: depois de atender a requisição, se a resposta for 404 essa requisição é devolvida
+     * ao limitador (e a chave deixa de ser rastreada quando não sobra nenhuma contada). Um código de pedido
+     * inexistente (ou pedido ainda sem pagamento) não custa nada ao provedor e não deve ocupar vaga rastreada;
+     * assim, encher o mapa exige códigos VÁLIDOS. Só a própria requisição é devolvida: uma grafia inexistente
+     * do código (pm-... em vez de PM-...) cai na mesma chave e não pode apagar as tentativas do pedido real.
      */
     public record Rule(String name, String method, Pattern path, Function<Matcher, String> keyOf,
                        FixedWindowRateLimiter limiter, boolean releaseKeyOnNotFound) {
@@ -105,7 +107,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             if (rule.releaseKeyOnNotFound()) {
                 filterChain.doFilter(request, response);
                 if (response.getStatus() == HttpServletResponse.SC_NOT_FOUND) {
-                    rule.limiter().release(key);
+                    rule.limiter().refund(key);
                 }
                 return;
             }

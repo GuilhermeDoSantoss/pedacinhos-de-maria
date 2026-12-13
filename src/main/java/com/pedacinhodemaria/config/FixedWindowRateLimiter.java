@@ -169,6 +169,27 @@ public final class FixedWindowRateLimiter {
         }
     }
 
+    /**
+     * Devolve UMA requisição já contada da chave, sem apagar as demais. Quando a contagem zera, a chave deixa de
+     * ser rastreada e libera a vaga. Diferente de {@link #release}: quem compartilha a chave com outras
+     * requisições legítimas (por exemplo grafias diferentes do mesmo código de pedido) não consegue zerar o
+     * contador delas. Chave ausente ou atendida pelo balde de overflow: nada acontece.
+     */
+    public void refund(String key) {
+        synchronized (lock) {
+            Window window = windows.get(key);
+            if (window == null) {
+                return;
+            }
+            if (window.count > 0) {
+                window.count--;
+            }
+            if (window.count == 0) {
+                windows.remove(key);
+            }
+        }
+    }
+
     private long retryAfterSeconds(Window window, long now) {
         long remainingMillis = Math.min(windowMillis, window.startMillis + windowMillis - now);
         return Math.max(1, (remainingMillis + 999) / 1000);
