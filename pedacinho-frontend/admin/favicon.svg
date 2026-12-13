@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 3.5 57 57">
+  <title>Pedacinhos de Maria</title>
+  <!-- haste e folhas -->
+  <path d="M32 38 C31 46 30 52 27 60" fill="none" stroke="#4F7F57" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M30.2 50.5 C23 51.5 17.5 48 15 42.5 C22.5 41 28 44.5 30.2 50.5 Z" fill="#6E9F72"/>
+  <path d="M31.2 45 C37.5 44.5 42.5 41 44.5 35.5 C37.5 35 32.5 38.5 31.2 45 Z" fill="#4F7F57"/>
+  <!-- pétalas externas (taça) -->
+  <path d="M12 20 C12 33 20 41 32 41 C44 41 52 33 52 20 C47 25 41 26 37 24 C34 27 30 27 27 24 C23 26 17 25 12 20 Z" fill="#9C3A32"/>
+  <path d="M16 15 C14 27 21 36 32 36 C43 36 50 27 48 15 C44 21 38 22 34 19 C32 21 29 21 27 19 C23 22 19 20 16 15 Z" fill="#B8463D"/>
+  <!-- botão central em espiral -->
+  <path d="M21 17 C21 9 27 5 33 5 C40 5 44 10 43 16 C42 22 36 25 31 23 C27 21 27 15 31 13 C34 12 37 14 36 17" fill="#D9776B" stroke="#9C3A32" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M21 17 C24 22 28 25 32 25 C38 25 43 21 43 16" fill="none" stroke="#9C3A32" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M25 11 C26 8 29 7 31 7" fill="none" stroke="#E58B80" stroke-width="1.4" stroke-linecap="round"/>
+</svg>
