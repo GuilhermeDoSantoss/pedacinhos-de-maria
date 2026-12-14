@@ -129,9 +129,13 @@ O pagamento tem duas modalidades com regras diferentes de propósito:
 
 <div align="center">
 
-[![Assistir à demonstração do Pedacinhos de Maria (3 minutos)](docs/assets/readme/video/capa.png)](docs/assets/readme/video/pedacinhos-de-maria-demo.mp4)
+![Prévia em velocidade 2x: pedido no balcão confirmado no celular, recebido pela cozinha, em preparo, pronto e com aviso por WhatsApp](docs/assets/readme/video/previa.gif)
 
-**[Abrir o vídeo (MP4, 1920×1080, 3 min)](docs/assets/readme/video/pedacinhos-de-maria-demo.mp4)**
+*Prévia em velocidade 2×: do pedido no balcão até o aviso de pronto.*
+
+[![Vídeo completo de demonstração do Pedacinhos de Maria (3 minutos)](docs/assets/readme/video/capa.png)](docs/assets/readme/video/pedacinhos-de-maria-demo.mp4?raw=true)
+
+**[Baixar o vídeo completo (MP4, 1920×1080, 3 min, 6,9 MB)](docs/assets/readme/video/pedacinhos-de-maria-demo.mp4?raw=true)**
 
 </div>
 
@@ -145,12 +149,6 @@ O vídeo mostra o sistema funcionando de ponta a ponta, com o celular do cliente
 6. Pedido **ONLINE com PIX Copia e Cola**: o pedido não aparece na cozinha até a confirmação; depois do evento de pagamento, chega ao quadro como "Pago online · PIX".
 
 > **Como foi gravado.** Interface real, gravada com Playwright e Chromium sobre o sistema rodando localmente: backend Spring Boot, MongoDB, fila SQS local (ElasticMQ), as duas Lambdas e o WebSocket reais. A **OpenPix e a API da Meta são simuladas**, então nenhum pagamento ou mensagem real acontece, e os dados são fictícios. O roteiro de gravação está em [`scripts/docs/demo/`](scripts/docs/demo/) e pode ser repetido.
-
-<div align="center">
-
-![Prévia: o pedido confirmado no celular aparece no quadro da cozinha](docs/assets/readme/video/previa.gif)
-
-</div>
 
 ---
 
