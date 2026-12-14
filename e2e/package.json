@@ -10,9 +10,9 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@aws-sdk/client-sqs": "3.637.0",
-    "axe-core": "4.10.2",
-    "mongodb": "6.10.0",
+    "@aws-sdk/client-sqs": "3.1189.0",
+    "axe-core": "4.14.1",
+    "mongodb": "7.10.0",
     "playwright": "1.63.0"
   }
 }

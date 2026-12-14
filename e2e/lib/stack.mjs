@@ -177,7 +177,28 @@ export async function startBackend({ mongoUri, extraEnv = {}, logName = 'backend
     };
 }
 
+function removeContainers() {
+    for (const name of containers.splice(0)) {
+        try { docker(['rm', '-f', name]); } catch { /* já removido */ }
+    }
+}
+
 export async function startStack() {
+    findJar(); // falha ANTES de subir qualquer contêiner se o backend não foi empacotado
+    const started = { mongo: null, openpix: null, meta: null };
+    try {
+        return await startStackUnsafe(started);
+    } catch (err) {
+        // Preparo falhou no meio: não deixa contêineres, servidores nem conexões abertas (o processo ficaria preso).
+        await started.openpix?.stop().catch(() => {});
+        await started.meta?.stop().catch(() => {});
+        await started.mongo?.close().catch(() => {});
+        removeContainers();
+        throw err;
+    }
+}
+
+async function startStackUnsafe(started) {
     const infra = await startInfra();
 
     process.env.AWS_REGION = 'us-east-1';
@@ -204,12 +225,15 @@ export async function startStack() {
     await sqs.send(new PurgeQueueCommand({ QueueUrl: dlqUrl })).catch(() => {});
 
     const mongo = await new MongoClient(infra.mongoUri).connect();
+    started.mongo = mongo;
     const db = mongo.db('pt_test_e2e');
     await db.dropDatabase();
     await seedCatalog(db);
 
     const openpix = await new FakeOpenPix({ appId: SECRETS.openpixAppId }).start(PORTS.openpix);
+    started.openpix = openpix;
     const meta = await new FakeMeta({ phoneNumberId: META_PHONE_ID, accessToken: SECRETS.metaToken }).start(PORTS.meta);
+    started.meta = meta;
     const backend = await startBackend({ mongoUri: infra.mongoUri });
     const staticServer = await startStaticServer(PORTS.frontend);
 
@@ -221,9 +245,7 @@ export async function startStack() {
             await meta.stop();
             await new Promise((r) => staticServer.close(r));
             await mongo.close();
-            for (const name of containers.splice(0)) {
-                try { docker(['rm', '-f', name]); } catch { /* já removido */ }
-            }
+            removeContainers();
         },
     };
 }
