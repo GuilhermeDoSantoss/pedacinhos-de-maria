@@ -49,6 +49,8 @@ Pedido sem `paymentMode` (clientes antigos) é tratado como balcão.
 5. Na cozinha, o ticket mostra **"Cobrar no balcão · <forma>"**. Pedido online mostra **"Pago online · PIX"**.
 6. O aviso pelo WebSocket é de melhor esforço: se a publicação falhar, o pedido continua gravado, o cliente recebe a
    confirmação normalmente e a cozinha o recebe na ressincronização (ao reconectar e a cada 60 s).
+7. A cada conexão, o painel da cozinha lê a lista de pedidos duas vezes: a segunda leitura cobre o pedido liberado no
+   instante entre a primeira leitura e a assinatura do WebSocket ficar ativa. Vale também para o pedido online pago.
 
 ## 4. Horário de funcionamento
 
@@ -72,7 +74,8 @@ Pedido sem `paymentMode` (clientes antigos) é tratado como balcão.
 | Assinatura do webhook e HMAC | Lambdas, `HmacSignatureVerifier` | Jest das Lambdas; E2E "webhook inválido", "HMAC incorreto", replay |
 | Balcão nas 4 formas, direto à cozinha | `CreateOrderUseCase` | `everyCounterPaymentMethodGoesStraightToTheKitchen...`; E2E "BALCÃO em ..." (4) |
 | Balcão sem integração financeira e sem "pago" | `CreateOrderUseCase`, `PaymentCreationPolicy` | E2E "BALCÃO em ..." (sem `payments`, sem chamada ao provedor, sem webhook) |
-| Falha do WebSocket não perde o pedido | `OrderEventPublisher`, `CreateOrderUseCase.publishSafely` | `OrderEventPublisherTest`; `aCounterOrderIsKept...WhenTheWebSocketPublishFails`; `dashboard.connection.test.mjs` 19–22 |
+| Falha do WebSocket não perde o pedido | `OrderEventPublisher`, `CreateOrderUseCase.publishSafely`, `dashboard.js` (`startSafetySync`) | `OrderEventPublisherTest`; `aCounterOrderIsKept...WhenTheWebSocketPublishFails`; `dashboard.connection.test.mjs` 19–22 |
+| Pedido liberado enquanto a cozinha conecta não some | `dashboard.js` (`syncAfterSubscribe`) | `dashboard.connection.test.mjs` 23–26; E2E "cozinha no desktop recebe o pedido pago" |
 | Ticket "Pago online" × "Cobrar no balcão" | `orderRenderer.paymentBadge` | `paymentBadge.test.mjs`; E2E navegador |
 | Horário aberto e fechado | `PickupTimePolicy`, `ClockConfig` | `PickupTimePolicyTest`; `ClockConfigTest`; E2E "HORÁRIO", "RESTAURANTE FECHADO", "PRODUÇÃO" |
 

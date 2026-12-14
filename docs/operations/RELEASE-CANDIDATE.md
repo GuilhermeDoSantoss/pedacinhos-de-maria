@@ -30,8 +30,8 @@ números abaixo são os dessa execução.
 | Backend Java (unitários e integração) | 1.615 | Spring, MongoDB 7 descartável, HTTP, STOMP | Provedores externos |
 | Smoke HTTP no perfil `prod` | 1 job | Jar real contra MongoDB descartável | Provedores externos |
 | Customer App | 187 | Módulos JavaScript reais | DOM e rede |
-| Kitchen Dashboard | 243 | Módulos JavaScript reais | DOM e rede |
-| Admin | 56 | Módulos JavaScript reais | DOM e rede |
+| Kitchen Dashboard | 250 | Módulos JavaScript reais | DOM e rede |
+| Admin | 59 | Módulos JavaScript reais | DOM e rede |
 | Landing | 27 | Módulos JavaScript reais | DOM |
 | Imports e favicon | 4 + 12 | Arquivos publicados | Nada |
 | Lambda de webhook | 84 | Código da Lambda, RSA-SHA256 | AWS |
@@ -66,12 +66,13 @@ O E2E local usa a OpenPix e a Meta simuladas. Ainda dependem de homologação co
 | Risco | Situação | Tratamento |
 |---|---|---|
 | Credencial antiga do MongoDB Atlas exposta no histórico | Aberto, depende do dono da conta | `docs/security/mongodb-atlas-credential-rotation.md` (primeira etapa manual) |
-| Spring Boot 3.3 fora do suporte gratuito desde 06/2025 | Aberto | Atualização para 3.5 isolada em PR própria; migração para 4.x planejada para depois do go-live |
+| Spring Boot 3.3 fora do suporte gratuito desde 06/2025 | Aberto, correção pronta | Atualização para 3.5.16 isolada na PR #7 (sem mudança de código). O 3.5 também saiu do suporte gratuito em 06/2026: a migração para 4.x fica planejada para depois do go-live |
 | HMAC v2 entre Lambda e backend | Não executado, de propósito | Exige deploy coordenado: `docs/security/hmac-v2-migration-plan.md` |
 | JWT da cozinha não é revogável antes de expirar (1 h) | Aceito | Expiração curta; sessão STOMP encerra junto com o token |
 | Pagamento em quarentena exige ação manual (`p4-ops`) | Aceito | Seguro (nunca cobra duas vezes); roteiro em `FINALIZACAO-PROJETO.md` |
 | Avisos de dependência só de teste (Jest 29, 19 moderados por Lambda) | Aceito | Não vão para produção (`npm audit --omit=dev` = 0); o Jest 30 não elimina os avisos |
-| Acessibilidade moderada na cozinha e no admin (falta a região `<main>`) | Aberto, baixo | Não bloqueia o uso por teclado nem por leitor de tela; corrigir sem mudar o visual |
+| Acessibilidade: 5 avisos moderados de ordem de títulos (h1 seguido de h3) no cardápio e no admin | Aberto, baixo | Não é falha da WCAG nem bloqueia teclado ou leitor de tela; trocar o nível do título exige conferir o visual |
+| Customer App: o status do pedido na tela de confirmação só muda por evento do WebSocket; se a conexão do cliente cair, o selo fica desatualizado até recarregar | Aberto, baixo | Só afeta o que o cliente vê; a cozinha e o aviso por WhatsApp não dependem disso. Correção sugerida: reler o status a cada reconexão |
 | Keep-alive do Render pelo agendador do GitHub é pouco confiável | Aceito | Os frontends tratam o backend acordando; alternativa: plano sem hibernação |
 
 ## 6. Checklist do código
@@ -81,7 +82,7 @@ O E2E local usa a OpenPix e a Meta simuladas. Ainda dependem de homologação co
 - [x] Balcão aceita dinheiro, PIX, crédito e débito e vai direto para a cozinha, sem marcar como pago.
 - [x] Pedido online só chega à cozinha depois da confirmação financeira validada, uma única vez.
 - [x] Horário de funcionamento testado aberto e fechado, sem bypass em produção.
-- [x] Falha do WebSocket não perde pedido.
+- [x] Falha do WebSocket não perde pedido; pedido liberado enquanto o painel da cozinha conecta aparece na leitura de confirmação.
 - [x] Sem gateway simulado em produção; sem provedor, o online é recusado.
 - [x] `npm audit` de produção limpo nos frontends, nas Lambdas e no E2E.
 - [x] Infraestrutura como código validada.
