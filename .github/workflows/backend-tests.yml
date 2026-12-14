@@ -275,6 +275,10 @@ jobs:
       - name: Janela do keep-alive (decisão de horário)
         run: bash scripts/keep-alive-window-selftest.sh
 
+      # Links e imagens relativos, âncoras do sumário, segredos e dados pessoais na documentação principal.
+      - name: Documentação (README e regras de negócio)
+        run: node scripts/docs/verificar-readme.mjs README.md docs/business-rules/REGRAS-DE-PAGAMENTO.md docs/operations/RELEASE-CANDIDATE.md e2e/README.md
+
       - name: Webhook Lambda (testes, lint e build)
         working-directory: webhook-lambda
         run: |
@@ -407,6 +411,12 @@ jobs:
           set -o pipefail
           npm test 2>&1 | tee ../target/e2e-output.txt
           grep -E "^# (tests|pass|fail)" ../target/e2e-output.txt | sed 's/^/E2E local: /' >> "$GITHUB_STEP_SUMMARY"
+
+      # Renderiza cada diagrama Mermaid do README no Chromium já instalado acima; versão fixa do Mermaid.
+      - name: Diagramas Mermaid do README
+        run: |
+          npm install --prefix "$RUNNER_TEMP/mermaid" --no-audit --no-fund mermaid@11.17.2
+          MERMAID_DIST="$RUNNER_TEMP/mermaid/node_modules/mermaid/dist/mermaid.min.js" node scripts/docs/validar-mermaid.mjs README.md
 
       - name: Guardar logs e capturas do E2E
         if: always()
