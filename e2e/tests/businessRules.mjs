@@ -194,14 +194,31 @@ export function registerBusinessRules(ctx) {
         });
 
         it('PRODUÇÃO: o relógio simulado é recusado no perfil prod e no Render (a aplicação não sobe)', async () => {
+            // Ambiente coerente de produção sem PIX: assim o relógio simulado é o ÚNICO motivo possível da recusa.
+            // (Com a criação online ligada e sem provedor, outra trava de produção dispara e a ordem entre as duas
+            // depende da ordem de criação dos beans.)
+            const prodLike = { PAYMENT_PROVIDER: '', APP_PAYMENT_ONLINE_CREATION_ENABLED: 'false' };
+            const simulatedNoon = `${saoPauloToday()}T12:00:00-03:00`;
             for (const extraEnv of [{ SPRING_PROFILES_ACTIVE: 'prod' }, { RENDER: 'true' }]) {
+                const logName = `backend-relogio-${Object.keys(extraEnv)[0]}.log`;
                 await assert.rejects(startBackend({
-                    mongoUri: ctx.infra.mongoUri, port: 8083, logName: `backend-relogio-${Object.keys(extraEnv)[0]}.log`,
-                    extraEnv: { ...extraEnv, PAYMENT_PROVIDER: '', APP_ORDER_PICKUP_POLICY_START_AT: `${saoPauloToday()}T12:00:00-03:00` },
+                    mongoUri: ctx.infra.mongoUri, port: 8083, logName,
+                    extraEnv: { ...prodLike, ...extraEnv, APP_ORDER_PICKUP_POLICY_START_AT: simulatedNoon },
                 }), /backend encerrou/);
-                const log = readFileSync(join(artifactsDir, `backend-relogio-${Object.keys(extraEnv)[0]}.log`), 'utf8');
+                const log = readFileSync(join(artifactsDir, logName), 'utf8');
                 assert.match(log, /app\.order\.pickup-policy\.start-at não é permitido no perfil prod nem no Render/);
             }
+
+            // Controle: o MESMO ambiente de produção, sem o relógio simulado, sobe e responde. Prova que foi o relógio
+            // que impediu a subida acima, e não outra configuração do teste.
+            const control = await startBackend({
+                mongoUri: ctx.infra.mongoUri, port: 8083, logName: 'backend-prod-sem-relogio.log',
+                extraEnv: { ...prodLike, SPRING_PROFILES_ACTIVE: 'prod', APP_ORDER_PICKUP_POLICY_START_AT: '' },
+            });
+            extras.push(control);
+            assert.equal((await api('/actuator/health', { base: control.base })).status, 200);
+            assert.equal((await api('/api/v1/payments/availability', { base: control.base })).json.onlineAvailable, false);
+            await control.stop();
             kitchen.close();
         });
     });
