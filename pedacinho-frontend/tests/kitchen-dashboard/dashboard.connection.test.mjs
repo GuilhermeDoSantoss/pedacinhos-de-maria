@@ -240,7 +240,7 @@ test('8b. uma ressincronização bem-sucedida DURANTE a queda (409 no PATCH) nã
     assert.match(banner().textContent, LOST);
 });
 
-test('11 e 12. várias quedas e reconexões: uma assinatura por conexão, uma consulta por reconexão, nenhum ticket duplicado', async () => {
+test('11 e 12. várias quedas e reconexões: uma assinatura por conexão, leitura e confirmação por reconexão, nenhum ticket duplicado', async () => {
     await startConnected();
     const before = gets();
 
@@ -254,7 +254,7 @@ test('11 e 12. várias quedas e reconexões: uma assinatura por conexão, uma co
     }
 
     assert.equal(env.sockets.length, 4);
-    assert.equal(gets(), before + 3);
+    assert.equal(gets(), before + 6, 'por reconexão: a leitura e UMA leitura de confirmação (cenário 23), nada além');
     assert.deepEqual(codes(), ['PM-1', 'PM-2']);
 
     socket().receive(kitchenMessage({ type: 'ORDER_CREATED', order: makeOrder({ orderCode: 'PM-9', status: 'RECEIVED' }) }));
@@ -467,3 +467,81 @@ test('22. logout encerra o ciclo de segurança', async () => {
     assert.equal(env.intervals.length, 0);
 });
 
+
+// ---------- Leitura de confirmação (pedido liberado entre a primeira leitura e a assinatura ficar ativa) ----------
+//
+// O painel envia o SUBSCRIBE e, em seguida, lê GET /kitchen/orders. O backend pode responder a leitura ANTES de
+// registrar a assinatura (são conexões diferentes). Um pedido liberado nesse intervalo não está na lista lida nem
+// chega pelo WebSocket: sem uma segunda leitura, só apareceria no ciclo de 60 s. Reproduzido no E2E local com o
+// pedido online pago no instante em que a cozinha entra (1 falha em 12 repetições).
+
+/** A leitura feita logo após o CONNECTED devolve a lista de ANTES do pedido; o pedido é liberado em seguida, sem MESSAGE. */
+function orderReleasedRightAfterFirstRead(orderCode) {
+    let released = false;
+    env.routes['GET .*/kitchen/orders$'] = () => {
+        const snapshot = json(200, [...server]);
+        if (!released) { released = true; server.push(makeOrder({ orderCode, status: 'RECEIVED' })); }
+        return snapshot;
+    };
+}
+
+test('23. pedido liberado entre a primeira leitura e a assinatura aparece na leitura de confirmação, sem esperar o ciclo de 60 s', async () => {
+    await startShift();
+    orderReleasedRightAfterFirstRead('PM-PAGO');
+    const before = gets();
+
+    socket().open();
+    socket().receive(CONNECTED);
+    await settle();
+
+    assert.deepEqual(codes(), ['PM-1', 'PM-2', 'PM-PAGO'], 'o pedido pago está no quadro sem nenhum MESSAGE e sem o ciclo de segurança');
+    assert.equal(gets(), before + 2, 'a leitura da conexão e UMA leitura de confirmação');
+    assert.equal(bannerVisible(), false);
+    assert.equal(env.timeouts.length, 0, 'a confirmação não agenda nada');
+
+    await settle();
+    assert.equal(gets(), before + 2, 'não vira um loop de consultas');
+});
+
+test('24. a reconexão também faz a leitura de confirmação', async () => {
+    await startConnected();
+    socket().drop();
+    assert.equal(bannerVisible(), true);
+    orderReleasedRightAfterFirstRead('PM-NA-VOLTA');
+    const before = gets();
+
+    await reconnect();
+
+    assert.deepEqual(codes(), ['PM-1', 'PM-2', 'PM-NA-VOLTA']);
+    assert.equal(gets(), before + 2);
+    assert.equal(bannerVisible(), false, 'o aviso sai quando a primeira leitura termina, sem esperar a confirmação');
+});
+
+test('25. se a primeira leitura falha, não há leitura de confirmação (nenhuma consulta em loop)', async () => {
+    await startShift();
+    env.routes['GET .*/kitchen/orders$'] = () => json(503, {});
+    const before = gets();
+
+    socket().open();
+    socket().receive(CONNECTED);
+    await settle();
+
+    assert.equal(gets(), before + 1, 'uma tentativa só; o ciclo de segurança e a reconexão cuidam do resto');
+});
+
+test('26. o logout durante a primeira leitura cancela a confirmação', async () => {
+    await startShift();
+    let release;
+    env.routes['GET .*/kitchen/orders$'] = () => new Promise((resolve) => { release = () => resolve(json(200, server)); });
+    const before = gets();
+    socket().open();
+    socket().receive(CONNECTED);
+    await settle();
+    assert.equal(gets(), before + 1);
+
+    dom.fixed['#logout-button'].click();
+    release();
+    await settle();
+
+    assert.equal(gets(), before + 1, 'sessão encerrada: nenhuma leitura a mais');
+});

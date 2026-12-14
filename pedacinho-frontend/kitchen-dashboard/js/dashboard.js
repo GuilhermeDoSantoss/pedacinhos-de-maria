@@ -226,6 +226,19 @@ async function syncOrders() {
     return syncError === null;
 }
 
+/**
+ * Leitura do quadro a cada conexão pronta, em duas passagens.
+ *
+ * O SUBSCRIBE segue pelo WebSocket e a leitura por HTTP: o backend pode responder a leitura antes de registrar a
+ * assinatura. Um pedido liberado nesse intervalo não está na lista lida e também não chega como evento. A segunda
+ * leitura só parte depois da resposta da primeira, quando a assinatura enviada antes dela já está ativa: o que
+ * escapou entra no quadro em seguida, em vez de esperar o ciclo de segurança. Se a primeira falha, não há segunda.
+ */
+async function syncAfterSubscribe() {
+    const loaded = await syncOrders();
+    if (loaded && !sessionEnded && realtime === 'ok') await syncOrders();
+}
+
 async function handleAdvance(orderCode, nextStatus) {
     if (advancing.has(orderCode)) return;
     advancing.add(orderCode);
@@ -334,7 +347,7 @@ function connectWebSocket() {
             // A cada conexão pronta (inclusive a primeira e as reconexões), o estado volta do backend. Depois
             // de uma queda, o aviso continua até essa consulta terminar.
             realtime = realtime === 'lost' ? 'recovering' : 'ok';
-            syncOrders();
+            syncAfterSubscribe();
         },
         (err) => {
             console.error('Falha na conexão WebSocket:', err);
