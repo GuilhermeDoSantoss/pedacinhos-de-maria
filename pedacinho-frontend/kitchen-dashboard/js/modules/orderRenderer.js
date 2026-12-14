@@ -169,7 +169,7 @@ export function createOrderTicket(order, onAdvance, onNotifyReady, onOptOut = nu
                     className: 'ticket__optout-button',
                     type: 'button',
                     dataset: { role: 'optout-button' },
-                    'aria-label': `Registrar que o cliente do pedido ${order.orderCode} não quer receber avisos por WhatsApp`,
+                    'aria-label': `${OPT_OUT_LABEL}: registrar a recusa de avisos do cliente do pedido ${order.orderCode}`,
                     onClick: () => onOptOut(order.orderCode),
                 }, [OPT_OUT_LABEL]),
                 createElement('p', {
@@ -228,7 +228,8 @@ export function markTicketOptedOut(ticket) {
     if (optOut) {
         optOut.disabled = true;
         optOut.setAttribute('aria-disabled', 'true');
-        optOut.setAttribute('aria-label', `Recusa de avisos por WhatsApp já registrada para o pedido ${ticket.dataset.orderCode}`);
+        optOut.setAttribute('aria-label',
+            `${OPT_OUT_DONE_LABEL}: o cliente do pedido ${ticket.dataset.orderCode} não recebe avisos por WhatsApp`);
         optOut.textContent = OPT_OUT_DONE_LABEL;
     }
     const notify = ticket.querySelector('[data-role="notify-button"]');

@@ -253,6 +253,8 @@ test('opt-out: o botão aparece em RECEIVED, PREPARING, READY e DELIVERED com te
         assert.equal(button.textContent, 'Não receber WhatsApp');
         assert.equal(button.disabled, false);
         assert.match(button.getAttribute('aria-label'), new RegExp(`${code}`));
+        assert.ok(button.getAttribute('aria-label').startsWith(button.textContent),
+            'o nome acessível começa pelo texto visível (WCAG 2.5.3): quem usa comando de voz diz o que lê');
         const status = optOutStatus(code);
         assert.equal(status.getAttribute('role'), 'status');
         assert.equal(status.getAttribute('aria-live'), 'polite');
@@ -337,7 +339,8 @@ test('opt-out registrado: mensagem de sucesso, botão vira "Recusa registrada" e
     assert.equal(optOutButton('PM-OK').disabled, true, 'liberar o busy não reabilita a recusa');
     assert.equal(optOutButton('PM-OK').textContent, 'Recusa registrada');
     assert.equal(optOutButton('PM-OK').getAttribute('aria-label'),
-        'Recusa de avisos por WhatsApp já registrada para o pedido PM-OK', 'o leitor de tela não anuncia a ação antiga');
+        'Recusa registrada: o cliente do pedido PM-OK não recebe avisos por WhatsApp',
+        'o leitor de tela não anuncia a ação antiga, e o nome acessível começa pelo texto visível (WCAG 2.5.3)');
     assert.equal(notifyButton('PM-OK').disabled, true);
     assert.equal(notifyButton('PM-OK').getAttribute('aria-disabled'), 'true');
 
