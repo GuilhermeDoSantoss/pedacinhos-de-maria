@@ -32,11 +32,19 @@ O horário de retirada só aceita 11:00–15:30 (São Paulo). Fora disso, o back
 `APP_ORDER_PICKUP_POLICY_START_AT` (relógio só da política de retirada; a aplicação recusa essa variável no perfil
 `prod` e no Render) e o navegador usa um fuso em que são 12h.
 
-## Cobertura (61 testes)
+## Cobertura (77 testes)
 
 - **Pedido:** cardápio e imagens, total calculado, pedido online pendente invisível para a cozinha, PIX Copia e Cola
   sem redirecionamento, confirmação via webhook → Lambdas → SQS → backend, ticket único na cozinha por WebSocket,
   PREPARING → READY, transição inválida recusada, balcão (dinheiro, crédito, débito, PIX presencial), Idempotency-Key.
+- **Regras de negócio de pagamento** (`tests/businessRules.mjs`):
+  - balcão em dinheiro, PIX presencial, crédito e débito: gravado, `RECEIVED`, entregue à cozinha na hora pelo
+    WebSocket, sem cobrança, sem webhook, sem registro de pagamento e nunca marcado como pago;
+  - online com dinheiro, crédito ou débito recusado sem gravar; online com PIX fica `PENDING_PAYMENT`, fora da
+    cozinha, com Copia e Cola e sem URL;
+  - horário aberto simulado (limites 15:30 e 15:31), backend sem provedor (balcão segue, online recusado) e
+    restaurante fechado simulado às 20:00 (nada aceito, nada na cozinha);
+  - o relógio simulado é recusado com perfil `prod` e com `RENDER` (a aplicação não sobe).
 - **WhatsApp:** aviso READY com template e telefone, sem duplicidade; falha do provedor e reenvio com confirmação;
   opt-out bloqueia o aviso.
 - **Financeiro:** duplicidade (4 entregas, 1 liberação), fora de ordem, expiração, webhook sem assinatura, forjado ou
@@ -50,7 +58,7 @@ O horário de retirada só aceita 11:00–15:30 (São Paulo). Fora disso, o back
 - **Segurança:** rotas protegidas, JWT vencido ou adulterado, KITCHEN pendente/aprovado sem acesso ao admin, STOMP
   anônimo e com token vencido, consulta pública sem telefone e sem sobrenome, validação de payload sem eco, limite de
   corpo (413), limite de login (429), cabeçalhos de segurança, CORS, actuator.
-- **Navegador:** cardápio com o backend acordando (503 duas vezes, aviso e carga sem recarregar); pedido completo no celular com duplo toque (1 pedido), cozinha no desktop do ticket ao aviso de
+- **Navegador:** pedido de balcão feito só com o teclado (foco visível em cada controle) com axe-core nas etapas internas e no quadro da cozinha; pedido de balcão em débito pela tela, com o ticket "Cobrar no balcão" na cozinha e "Pago online" no pedido online; cardápio com o backend acordando (503 duas vezes, aviso e carga sem recarregar); pedido completo no celular com duplo toque (1 pedido), cozinha no desktop do ticket ao aviso de
   WhatsApp, queda do WebSocket com aviso e reconexão, JWT vencido volta ao login, erro HTTP com mensagem e botão
   reabilitado, 4 apps × 3 tamanhos (sem rolagem horizontal, sem violação de CSP, sem asset quebrado), axe-core sem
   violações críticas/sérias.

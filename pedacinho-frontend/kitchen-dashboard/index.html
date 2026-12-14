@@ -14,16 +14,16 @@
     <link rel="icon" href="favicon.png" type="image/png" sizes="32x32">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
-    <link rel="stylesheet" href="css/variables.css?v=20261213">
-    <link rel="stylesheet" href="css/dashboard.css?v=20261213">
-    <link rel="stylesheet" href="css/auth.css?v=20261213">
+    <link rel="stylesheet" href="css/variables.css?v=20261214">
+    <link rel="stylesheet" href="css/dashboard.css?v=20261214">
+    <link rel="stylesheet" href="css/auth.css?v=20261214">
 </head>
 <body>
 <!-- NOVO (Fase 2B): tela de autenticação. Visível por padrão — só é
      escondida por dashboard.js depois de confirmar uma sessão válida (ou
      depois de um login bem-sucedido). Sem isso, o dashboard seria acessível
      a qualquer pessoa que abrisse a página. -->
-<div id="auth-gate" class="auth-gate">
+<div id="auth-gate" class="auth-gate" role="main">
     <div class="auth-card">
         <img src="assets/icons/flower.svg" alt="" class="auth-card__flower" aria-hidden="true">
         <h1 class="auth-card__title">Pedacinhos de Maria</h1>
@@ -85,7 +85,7 @@
      (No prazo/Atenção/Atrasado) e nenhum pedido muda de coluna sozinho.
      Começa escondido - só aparece depois que dashboard.js confirma uma
      sessão válida. -->
-<div id="shift-gate" class="shift-gate hidden">
+<div id="shift-gate" class="shift-gate hidden" role="main">
     <div class="shift-gate__content">
         <img src="assets/icons/flower.svg" alt="" class="shift-gate__flower" aria-hidden="true">
         <h1>Pedacinhos de Maria</h1>
@@ -96,7 +96,7 @@
     </div>
 </div>
 
-<div id="board" class="board hidden">
+<main id="board" class="board hidden">
     <header class="board__header">
         <img src="assets/icons/flower.svg" alt="" class="board__flower" aria-hidden="true">
         <h1 class="board__title">Pedacinhos de Maria - Cozinha</h1>
@@ -136,10 +136,10 @@
             <div class="column__list"></div>
         </section>
     </div>
-</div>
+</main>
 
-<script type="module" src="js/dashboard.js?v=20261213"></script>
+<script type="module" src="js/dashboard.js?v=20261214"></script>
 <!-- V1: só apresentação (entrada de pedidos, contadores, retorno de toque). O painel funciona inteiro sem este arquivo. -->
-<script type="module" src="js/ui/motion.js?v=20261213"></script>
+<script type="module" src="js/ui/motion.js?v=20261214"></script>
 </body>
 </html>

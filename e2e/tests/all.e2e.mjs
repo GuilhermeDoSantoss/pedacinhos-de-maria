@@ -8,6 +8,7 @@ import { loadHandler, WebhookGateway, SqsConsumerPoller } from '../lib/lambdas.m
 import { PORTS, SECRETS } from '../lib/stack.mjs';
 import { registerOrderFlow } from './orderFlow.mjs';
 import { registerFinancial } from './financial.mjs';
+import { registerBusinessRules } from './businessRules.mjs';
 import { registerSecurity, registerLogAudit } from './security.mjs';
 import { registerBrowser } from './browser.mjs';
 import { registerRecovery } from './recovery.mjs';
@@ -35,6 +36,7 @@ after(async () => {
 
 registerOrderFlow(ctx);
 registerFinancial(ctx);
+registerBusinessRules(ctx);
 registerSecurity(ctx);
 registerBrowser(ctx);
 registerRecovery(ctx); // reinicia o backend com a reconciliação automática ligada

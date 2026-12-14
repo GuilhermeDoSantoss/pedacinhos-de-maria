@@ -22,6 +22,7 @@ Digital menu via QR Code, real-time orders straight to the kitchen, role-based s
 - [Order flow](#-order-flow)
 - [WebSocket / STOMP](#-websocket--stomp-real-time)
 - [WhatsApp integration](#-whatsapp-integration)
+- [Payments (PIX)](#-payments-pix)
 - [Database](#️-database)
 - [Security](#-security)
 - [Technologies](#️-technologies)
@@ -257,11 +258,11 @@ Both transitions only accept a user currently in `PENDING` — approving or reje
 
 Full request chain, as implemented in `CreateOrderUseCase`:
 
-1. Customer submits dish, optional side dish, extras, drinks, pickup time, order type (`DINE_IN`/`TAKEAWAY`), payment method (informational only — no payment is processed).
+1. Customer submits dish, optional side dish, extras, drinks, pickup time, order type (`DINE_IN`/`TAKEAWAY`), payment mode (`AT_COUNTER` or `ONLINE`) and payment method.
 2. Backend validates: pickup time falls within `11:00–15:30` (São Paulo timezone) and isn't in the past; a phone number is required and normalized for `TAKEAWAY` orders.
 3. Each selected item (meal, side dish, extras, drinks) is resolved and its **price is snapshotted** onto the order — if the menu price changes later, orders already placed keep the price they were created with.
-4. A unique `orderCode` is generated (see below) and the order is persisted with status `RECEIVED`.
-5. `OrderEventPublisher` broadcasts the new order to `/topic/kitchen-orders`.
+4. A unique `orderCode` is generated (see below). A **counter** order is persisted as `RECEIVED`; an **online** order is persisted as `PENDING_PAYMENT` and stays invisible to the kitchen until its PIX payment is confirmed (see [Payments (PIX)](#-payments-pix)).
+5. `OrderEventPublisher` broadcasts the counter order to `/topic/kitchen-orders` right away (best effort: a broker failure never undoes a saved order, and the dashboard resyncs on reconnect and every 60 s). An online order is broadcast only by `ConfirmOrderPaymentUseCase`, exactly once.
 6. The kitchen moves the order through `RECEIVED → PREPARING → READY → DELIVERED` (or `CANCELLED`, only before delivery) — every transition is validated against an explicit allow-list defined on the `OrderStatus` enum itself.
 7. Each status change is published both to the kitchen topic and to the customer's own `/topic/order-status/{orderCode}`.
 
@@ -305,6 +306,30 @@ Controller → Use Case → WhatsAppMessageSender (Port, interface) → WhatsApp
 A failure to reach the Cloud API is logged, not propagated as an error to the employee who clicked — they already saw the action fire; a momentary hiccup from the external provider shouldn't block the kitchen's workflow.
 
 This is entirely separate from — and unrelated to — the **old** WhatsApp-based user-approval flow, which has been fully removed from the codebase (see [Challenges & evolution](#-challenges--evolution)).
+
+---
+
+## 💳 Payments (PIX)
+
+Two payment modes, with deliberately different rules (full reference, with the code and the tests behind each rule, in [`docs/business-rules/REGRAS-DE-PAGAMENTO.md`](docs/business-rules/REGRAS-DE-PAGAMENTO.md)):
+
+| | `AT_COUNTER` | `ONLINE` |
+|---|---|---|
+| Methods | Cash, in-person PIX, credit card, debit card | **PIX Copia e Cola only** |
+| Order status on creation | `RECEIVED` | `PENDING_PAYMENT` |
+| Reaches the kitchen | Immediately | Only after a verified payment confirmation |
+| Financial integration | None: no charge, no webhook, never marked as paid | OpenPix charge, signed webhook, provider lookup |
+
+**Online flow.** The customer gets the PIX code inside the app (copy button, no redirect, no hosted checkout). The confirmation travels `OpenPix webhook → API Gateway → webhook Lambda (RSA-SHA256 over the raw body) → SQS (+ DLQ) → consumer Lambda → POST /internal/payments/{paymentId}/events (HMAC-SHA256, ±60 s window)`. The event is only a trigger: the backend **looks the charge up at the provider** and checks reference, amount and currency before marking the payment `PAID` and releasing the order to the kitchen in a single atomic, idempotent step.
+
+**Fail-closed by design.**
+
+- No provider configured (`PAYMENT_PROVIDER` empty) → online payment is reported as unavailable and refused; counter orders keep working. This is the current production configuration until real-provider homologation is done.
+- The simulated gateway only starts with the `dev`/`test` profile and is refused in production and on Render.
+- A timeout or error while creating a charge quarantines the reservation instead of calling the provider again, so a customer is never charged twice. Quarantined payments are resolved with the `p4-ops` runner.
+- Duplicate, replayed, forged or out-of-order events never confirm an order twice; an optional reconciliation scheduler (`APP_PAYMENT_RECOVERY_ENABLED`) covers a lost webhook.
+
+Design decisions are recorded in [`docs/adr/`](docs/adr/); the AWS resources are declared in [`infra/template.yaml`](infra/template.yaml) (SAM).
 
 ---
 
@@ -377,6 +402,8 @@ Confirmed in `SecurityConfig` and related classes:
 | Technology | Use |
 |---|---|
 | WhatsApp Cloud API (Meta) | Manually triggered "order ready" message |
+| OpenPix | Online PIX Copia e Cola charges and payment webhooks |
+| AWS API Gateway, Lambda, SQS | Webhook intake, signature validation, retries and dead-letter queue |
 
 ### Infrastructure
 
@@ -385,7 +412,8 @@ Confirmed in `SecurityConfig` and related classes:
 | Docker | Multi-stage backend image |
 | Render | Hosting for backend (Docker web service) + 4 static frontends |
 | MongoDB Atlas | Managed database |
-| GitHub Actions | Scheduled keep-alive health check |
+| GitHub Actions | CI (backend, MongoDB integration, frontends, Lambdas, infrastructure, local E2E) and scheduled keep-alive health check |
+| AWS SAM | Infrastructure as code for the payment webhook pipeline |
 
 ---
 
@@ -530,14 +558,28 @@ docker compose up --build
 
 ## ✅ Tests
 
-The suite uses **JUnit 5 + Mockito**, with **MockMvc in standalone mode** for controller-level tests (no full Spring context boot) and dedicated security tests (`AdminUserControllerSecurityTest`, `KitchenOrderControllerSecurityTest`, `StompAuthChannelInterceptorTest`) that specifically exercise role/authentication enforcement rather than only happy-path business logic.
+Every layer runs in CI (`.github/workflows/backend-tests.yml`) on each pull request. The layers are kept apart on purpose, because they prove different things:
+
+| Layer | What is real | Where |
+|---|---|---|
+| Unit | Nothing external (Mockito, fake DOM) | `src/test`, `pedacinho-frontend/**/test*`, Lambda Jest suites |
+| Integration | MongoDB 7 (disposable), Spring context, HTTP, STOMP | `*MongoIntegrationTest`, `*MongoIT`, `*IntegrationTest` |
+| Provider contract | Our HTTP client against a simulated OpenPix / Meta server | `OpenPixPaymentGatewayHttpTest`, `e2e/lib` fakes |
+| Local E2E | Backend jar, MongoDB, SQS (ElasticMQ), both Lambdas, WebSocket and Chromium; **providers simulated** | [`e2e/`](e2e/README.md) |
+| Real homologation | OpenPix, AWS, Render and Meta accounts | Manual, see [`docs/operations/FINALIZACAO-PROJETO.md`](docs/operations/FINALIZACAO-PROJETO.md) |
+
+The backend suite uses **JUnit 5 + Mockito**, with **MockMvc** for controller-level tests and dedicated security tests (`AdminUserControllerSecurityTest`, `KitchenOrderControllerSecurityTest`, `StompAuthChannelInterceptorTest`) that exercise role/authentication enforcement rather than only happy paths.
 
 Coverage, by module:
 
 - **Auth**: registration, login, approve/reject transitions, the OWNER seeder's idempotency, JWT generation/parsing, and role-based access to admin/kitchen routes.
-- **Order**: order creation (including validation failures), pickup-time policy, the prep-timer state machine, order status transitions, and the order mapper.
+- **Order**: order creation (including validation failures), counter vs. online payment modes, pickup-time policy, the prep-timer state machine, order status transitions, and the order mapper.
+- **Payment**: charge creation and reservation, provider verification, idempotency, quarantine and recovery, HMAC verification, provider selection guards.
 - **Menu**: menu, side dish, and extra retrieval services.
-- **WebSocket**: STOMP CONNECT/SUBSCRIBE authorization and the per-session subscription limit.
+- **WebSocket**: STOMP CONNECT/SUBSCRIBE authorization, session expiry with the JWT and the per-session subscription limit.
+- **Local E2E**: the full order journey in a browser, the payment business rules with simulated open and closed hours, failure scenarios (duplicates, replay, timeouts, DLQ and redrive), accessibility checks and a log audit for secrets and personal data.
+
+A green local E2E is **not** a homologation with real providers: no real PIX charge or WhatsApp message is ever sent by the automated suites.
 
 ---
 
@@ -609,7 +651,9 @@ The project evolved noticeably beyond its original ordering-only scope, based on
 Based on gaps explicitly acknowledged in code comments (rate limiting, e.g.) and features not yet present in the codebase:
 
 - [ ] Push notifications
-- [ ] Online payment (the `PaymentMethod` field is currently informational only — no payment is actually processed)
+- [ ] Homologation of online PIX with the real providers (OpenPix, AWS, Meta) and its gradual activation in production — the code path is implemented and covered by local E2E, but it stays disabled until that homologation
+- [ ] HMAC v2 between the consumer Lambda and the backend (requires a coordinated deploy, see `docs/security/hmac-v2-migration-plan.md`)
+- [ ] Spring Boot upgrade to a line with open-source support
 - [ ] Support for alternative WhatsApp providers (Twilio, Z-API, etc.) — validating the existing Port/Adapter swap without touching business rules
 ---
 

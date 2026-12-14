@@ -3,6 +3,24 @@ import { createElement, formatCurrency } from '../utils/domHelpers.js';
 const ORDER_TYPE_LABELS = { DINE_IN: 'Local', TAKEAWAY: 'Viagem' };
 const PAYMENT_LABELS = { CASH: 'Dinheiro', PIX: 'PIX', CREDIT_CARD: 'Crédito', DEBIT_CARD: 'Débito' };
 
+/**
+ * Selo de pagamento do ticket. Pedido ONLINE só chega à cozinha depois do PIX confirmado pelo backend: está pago.
+ * Pedido de balcão (ou antigo, sem paymentMode) é cobrado no restaurante, na forma que o cliente escolheu: o sistema
+ * não registra esse pagamento e o selo nunca diz "pago".
+ */
+export function paymentBadge(order) {
+    const method = PAYMENT_LABELS[order.paymentMethod] ?? 'a combinar';
+    return order.paymentMode === 'ONLINE'
+        ? { text: `Pago online · ${method}`, kind: 'paid' }
+        : { text: `Cobrar no balcão · ${method}`, kind: 'due' };
+}
+
+/** O backend devolve a retirada como HH:MM:SS; no ticket interessa só HH:MM. Valor fora do formato é mostrado como veio. */
+export function formatPickupTime(value) {
+    const match = /^(\d{2}:\d{2})(:\d{2})?$/.exec(String(value ?? ''));
+    return match ? match[1] : String(value ?? '');
+}
+
 const NEXT_ACTION_LABEL = {
     RECEIVED: 'Iniciar preparo',
     PREPARING: 'Marcar como pronto',
@@ -91,8 +109,9 @@ export function createOrderTicket(order, onAdvance, onNotifyReady, onOptOut = nu
         createElement('div', { className: 'ticket__meta' }, [
             createElement('span', { className: `ticket__badge ticket__badge--${order.orderType.toLowerCase()}` },
                 [ORDER_TYPE_LABELS[order.orderType]]),
-            createElement('span', { className: 'ticket__badge' }, [order.pickupTime]),
-            createElement('span', { className: 'ticket__badge' }, [PAYMENT_LABELS[order.paymentMethod]]),
+            createElement('span', { className: 'ticket__badge' }, [formatPickupTime(order.pickupTime)]),
+            createElement('span', { className: `ticket__badge ticket__badge--${paymentBadge(order).kind}` },
+                [paymentBadge(order).text]),
         ]),
 
         // Clicar no telefone dispara o envio automático da mensagem de
@@ -150,7 +169,7 @@ export function createOrderTicket(order, onAdvance, onNotifyReady, onOptOut = nu
                     className: 'ticket__optout-button',
                     type: 'button',
                     dataset: { role: 'optout-button' },
-                    'aria-label': `Registrar que o cliente do pedido ${order.orderCode} não quer receber avisos por WhatsApp`,
+                    'aria-label': `${OPT_OUT_LABEL}: registrar a recusa de avisos do cliente do pedido ${order.orderCode}`,
                     onClick: () => onOptOut(order.orderCode),
                 }, [OPT_OUT_LABEL]),
                 createElement('p', {
@@ -209,7 +228,8 @@ export function markTicketOptedOut(ticket) {
     if (optOut) {
         optOut.disabled = true;
         optOut.setAttribute('aria-disabled', 'true');
-        optOut.setAttribute('aria-label', `Recusa de avisos por WhatsApp já registrada para o pedido ${ticket.dataset.orderCode}`);
+        optOut.setAttribute('aria-label',
+            `${OPT_OUT_DONE_LABEL}: o cliente do pedido ${ticket.dataset.orderCode} não recebe avisos por WhatsApp`);
         optOut.textContent = OPT_OUT_DONE_LABEL;
     }
     const notify = ticket.querySelector('[data-role="notify-button"]');

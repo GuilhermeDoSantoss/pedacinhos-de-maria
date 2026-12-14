@@ -173,9 +173,22 @@ public class CreateOrderUseCase {
         OrderResponse response = orderMapper.toResponse(saved);
         // Pedido online só é publicado quando o pagamento for confirmado.
         if (paymentMode == PaymentMode.AT_COUNTER) {
-            eventPublisher.publishOrderCreated(response);
+            publishSafely(response, saved.getOrderCode());
         }
         return response;
+    }
+
+    /**
+     * O pedido de balcão já está gravado: o aviso à cozinha é de melhor esforço e uma falha nele nunca vira erro para
+     * o cliente (que tentaria de novo) nem desfaz o pedido. O OrderEventPublisher já não lança; esta é a segunda barreira,
+     * igual à de ConfirmOrderPaymentUseCase.
+     */
+    private void publishSafely(OrderResponse response, String orderCode) {
+        try {
+            eventPublisher.publishOrderCreated(response);
+        } catch (RuntimeException ex) {
+            log.error("ORDER_CREATED_PUBLISH_FAILED orderCode={} errorType={}", orderCode, ex.getClass().getSimpleName());
+        }
     }
 
     /** Ausente equivale a AT_COUNTER; ONLINE só existe com PIX, único meio online suportado. */
