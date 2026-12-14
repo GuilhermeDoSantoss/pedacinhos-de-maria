@@ -109,9 +109,9 @@ async function startConnected() {
     await settle();
 }
 
-test('1 e 20. fluxo normal: uma consulta na carga, uma ao conectar, um PATCH por clique, nenhum timer de requisição sobrando', async () => {
+test('1 e 20. fluxo normal: uma consulta na carga, leitura e confirmação ao conectar, um PATCH por clique, nenhum timer de requisição sobrando', async () => {
     await startConnected();
-    assert.equal(gets(), 2);
+    assert.equal(gets(), 3, 'carga do turno, leitura ao conectar e uma leitura de confirmação');
     assert.deepEqual(codes(), ['PM-1', 'PM-2']);
     assert.equal(bannerVisible(), false);
 
@@ -120,7 +120,7 @@ test('1 e 20. fluxo normal: uma consulta na carga, uma ao conectar, um PATCH por
     await settle();
 
     assert.equal(patches(), 1);
-    assert.equal(gets(), 2, 'avançar com sucesso não dispara consulta extra');
+    assert.equal(gets(), 3, 'avançar com sucesso não dispara consulta extra');
     assert.equal(columnOf(dom.columns, 'PM-1'), 'PREPARING');
     assert.equal(requestTimers(), 0);
     assert.deepEqual(env.alerts, []);

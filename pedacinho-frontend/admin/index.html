@@ -14,12 +14,12 @@
     <link rel="icon" href="favicon.png" type="image/png" sizes="32x32">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
-    <link rel="stylesheet" href="css/variables.css?v=20261213">
-    <link rel="stylesheet" href="css/admin.css?v=20261213">
+    <link rel="stylesheet" href="css/variables.css?v=20261214">
+    <link rel="stylesheet" href="css/admin.css?v=20261214">
 </head>
 <body>
 
-<div id="login-gate" class="auth-gate">
+<div id="login-gate" class="auth-gate" role="main">
     <div class="auth-card">
         <h1 class="auth-card__title">Pedacinhos de Maria</h1>
         <p class="auth-card__subtitle">Painel Administrativo</p>
@@ -44,7 +44,7 @@
     </div>
 </div>
 
-<div id="panel" class="panel hidden">
+<main id="panel" class="panel hidden">
     <header class="panel__header">
         <h1>Painel Administrativo - Pedacinhos de Maria</h1>
         <span class="panel__owner-badge">Responsável</span>
@@ -62,10 +62,10 @@
 
     <div id="users-list" class="users-list"></div>
     <p id="empty-message" class="empty-message hidden">Nenhum usuário encontrado.</p>
-</div>
+</main>
 
-<script type="module" src="js/app.js?v=20261213"></script>
+<script type="module" src="js/app.js?v=20261214"></script>
 <!-- V1: só apresentação (entrada do painel e dos cartões, retorno de toque). O painel funciona inteiro sem este arquivo. -->
-<script type="module" src="js/motion.js?v=20261213"></script>
+<script type="module" src="js/motion.js?v=20261214"></script>
 </body>
 </html>

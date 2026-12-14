@@ -24,6 +24,7 @@ test('Kitchen: textos, selos de tempo, botões de estado e bordas com contraste 
         ['botão iniciar preparo', '#1F1614', t['--color-primary'], 4.5],
         ['botão marcar como pronto', dark, t['--color-preparing'], 4.5],
         ['botão marcar como entregue', dark, t['--color-ready'], 4.5],
+        ['selo "Pago online"', dark, t['--color-ready'], 4.5],
         ['borda de atrasado', t['--color-timer-red'], t['--color-surface-elevated'], 3],
         ['borda de atenção', t['--color-timer-yellow'], t['--color-surface-elevated'], 3],
         ['borda dos campos', t['--color-delivered'], t['--color-surface'], 3],
@@ -31,3 +32,12 @@ test('Kitchen: textos, selos de tempo, botões de estado e bordas com contraste 
     ];
     assert.deepEqual(below(pairs), []);
 });
+
+test('Kitchen: o selo "Pago online" não é sobrescrito pelo selo neutro (ordem das regras no CSS)', async () => {
+    const css = await readFile(url, 'utf-8');
+    const paid = css.lastIndexOf('.ticket__badge--paid {');
+    const neutral = css.lastIndexOf('.ticket__badge {');
+    assert.ok(paid > neutral, '.ticket__badge--paid precisa vir depois da última regra .ticket__badge');
+    assert.match(css.slice(paid, paid + 120), /background: var\(--color-ready\); color: #10201a;/i);
+});
+

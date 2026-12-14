@@ -86,7 +86,9 @@ test('início do turno: carrega os pedidos, conecta o WebSocket e não cria nenh
     assert.equal(columnOf(dom.columns, 'PM-1'), 'RECEIVED');
     assert.equal(columnOf(dom.columns, 'PM-2'), 'PREPARING');
     assert.equal(env.sockets.length, 1);
-    assert.equal(env.intervals.length, 0, 'nenhum setInterval: a automação visual de 35 minutos não existe mais');
+    // A automação visual de 35 minutos (que movia pedidos sozinha) não existe mais. O único setInterval permitido é a
+    // ressincronização de segurança de 60 s, que só LÊ os pedidos do backend e nunca muda status por conta própria.
+    assert.deepEqual(env.intervals.map((timer) => timer.ms), [60_000]);
 });
 
 test('conexão pronta: assina o tópico uma única vez, autentica o CONNECT e ressincroniza com o backend', async () => {
@@ -100,7 +102,7 @@ test('conexão pronta: assina o tópico uma única vez, autentica o CONNECT e re
 
     assert.equal(socket.subscribes().length, 1);
     assert.match(socket.subscribes()[0], /destination:\/topic\/kitchen-orders/);
-    assert.equal(count('GET', /kitchen\/orders$/), before + 1, 'ressincronizou ao conectar');
+    assert.equal(count('GET', /kitchen\/orders$/), before + 2, 'ressincronizou ao conectar: leitura e uma leitura de confirmação');
 });
 
 test('reconexão: não duplica a assinatura e traz do backend o que mudou enquanto estava desconectado', async () => {
@@ -119,7 +121,7 @@ test('reconexão: não duplica a assinatura e traz do backend o que mudou enquan
     await flush(); await flush();
 
     assert.equal(second.subscribes().length, 1, 'exatamente uma assinatura após a reconexão (o cliente já reassina sozinho)');
-    assert.equal(count('GET', /kitchen\/orders$/), before + 1);
+    assert.equal(count('GET', /kitchen\/orders$/), before + 2, 'leitura e uma leitura de confirmação');
     assert.equal(columnOf(dom.columns, 'PM-1'), null, 'saiu da lista ativa');
     assert.equal(columnOf(dom.columns, 'PM-2'), 'READY', 'pedido pronto enquanto desconectado agora aparece como pronto');
     assert.equal(columnOf(dom.columns, 'PM-3'), 'RECEIVED');

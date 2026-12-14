@@ -26,6 +26,12 @@ let syncError = null; // texto da última falha ao carregar/atualizar os pedidos
 let syncSeq = 0; // só a ressincronização mais recente pode mexer no quadro
 let sessionEnded = false; // logout ou sessão vencida: nada da sessão antiga mexe mais na tela
 
+// Ressincronização de segurança. O WebSocket é o caminho normal, mas um aviso pode se perder (falha do broker, conexão
+// morta em silêncio): o pedido está gravado e ninguém na cozinha o vê. A cada minuto, com a conexão dada como boa, a
+// tela consulta os pedidos ativos; o que faltava aparece e nada duplica (mesma rotina da reconexão).
+const SAFETY_SYNC_INTERVAL_MS = 60_000;
+let safetySyncTimer = null;
+
 /**
  * NOVO (Fase 2B): ponto de entrada agora decide entre a tela de auth e a
  * área da cozinha, em vez de ir direto pro gate de início de turno. O board
@@ -58,7 +64,28 @@ function enterKitchenArea() {
 /** Encerra o tempo real desta sessão: sem reconexão, sem eventos e sem respostas atrasadas mexendo na tela. */
 function stopRealtime() {
     sessionEnded = true;
+    stopSafetySync();
     stompClient?.disconnect();
+}
+
+function startSafetySync() {
+    stopSafetySync();
+    safetySyncTimer = setInterval(() => {
+        if (sessionEnded) return;
+        if (!hasValidSession()) {
+            // Com o token vencido o backend já não entrega pedidos a esta tela: volta ao login em vez de ficar muda.
+            stopRealtime();
+            expireSession();
+            return;
+        }
+        if (realtime !== 'ok') return; // em queda ou reconectando: a reconexão já ressincroniza
+        syncOrders();
+    }, SAFETY_SYNC_INTERVAL_MS);
+}
+
+function stopSafetySync() {
+    if (safetySyncTimer !== null) clearInterval(safetySyncTimer);
+    safetySyncTimer = null;
 }
 
 function renderBoardNotice() {
@@ -125,6 +152,7 @@ async function startShift() {
 
     await loadInitialOrders();
     connectWebSocket();
+    if (!sessionEnded) startSafetySync();
 }
 
 /**
@@ -196,6 +224,19 @@ async function syncOrders() {
     if (realtime === 'recovering') realtime = 'ok';
     renderBoardNotice();
     return syncError === null;
+}
+
+/**
+ * Leitura do quadro a cada conexão pronta, em duas passagens.
+ *
+ * O SUBSCRIBE segue pelo WebSocket e a leitura por HTTP: o backend pode responder a leitura antes de registrar a
+ * assinatura. Um pedido liberado nesse intervalo não está na lista lida e também não chega como evento. A segunda
+ * leitura só parte depois da resposta da primeira, quando a assinatura enviada antes dela já está ativa: o que
+ * escapou entra no quadro em seguida, em vez de esperar o ciclo de segurança. Se a primeira falha, não há segunda.
+ */
+async function syncAfterSubscribe() {
+    const loaded = await syncOrders();
+    if (loaded && !sessionEnded && realtime === 'ok') await syncOrders();
 }
 
 async function handleAdvance(orderCode, nextStatus) {
@@ -306,7 +347,7 @@ function connectWebSocket() {
             // A cada conexão pronta (inclusive a primeira e as reconexões), o estado volta do backend. Depois
             // de uma queda, o aviso continua até essa consulta terminar.
             realtime = realtime === 'lost' ? 'recovering' : 'ok';
-            syncOrders();
+            syncAfterSubscribe();
         },
         (err) => {
             console.error('Falha na conexão WebSocket:', err);

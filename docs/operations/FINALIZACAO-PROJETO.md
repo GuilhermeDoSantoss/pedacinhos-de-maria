@@ -335,10 +335,11 @@ reconciliação.
 
 ## Etapa 12 — Registrar a versão final
 
-1. Criar a tag na `master` (exemplo: `v1.2.0-golive`) e o release com o link das PRs e dos relatórios
+1. Criar a tag na `master` (`v1.2.0`) e o release com o link das PRs e dos relatórios
    `prod-*.json` e `hml-*.json`.
 2. Atualizar `PEDACINHO_DE_MARIA_ROADMAP_FINAL.md` com data, versão, commit e evidências.
-3. Corrigir a versão do `pom.xml` (hoje `1.1.0-phase1-2-no-s3`) no mesmo release.
+3. Trocar a versão do `pom.xml` de `1.2.0-rc.1` (release candidate, ver
+   `docs/operations/RELEASE-CANDIDATE.md`) para `1.2.0`, via PR, antes de criar a tag.
 
 **Critério de aceite:** tag publicada e roadmap atualizado.
 

@@ -99,6 +99,11 @@ function findJar() {
     return join(dir, jar);
 }
 
+/** Data de hoje em São Paulo (AAAA-MM-DD), para montar instantes do relógio da política de retirada. */
+export function saoPauloToday() {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+}
+
 /** Instante em que a política de retirada deve "estar": agora, se já for 11:00–14:30 em São Paulo; senão, 12:00 de hoje. */
 export function pickupClockStart() {
     const now = new Date();
@@ -108,7 +113,7 @@ export function pickupClockStart() {
     return `${day}T12:00:00-03:00`;
 }
 
-export async function startBackend({ mongoUri, extraEnv = {}, logName = 'backend.log' }) {
+export async function startBackend({ mongoUri, extraEnv = {}, logName = 'backend.log', port = PORTS.backend }) {
     mkdirSync(artifactsDir, { recursive: true });
     const logPath = join(artifactsDir, logName);
     const log = createWriteStream(logPath);
@@ -119,7 +124,7 @@ export async function startBackend({ mongoUri, extraEnv = {}, logName = 'backend
         JAVA_HOME: process.env.JAVA_HOME ?? '',
         JAVA_TOOL_OPTIONS: process.env.JAVA_TOOL_OPTIONS ?? '',
         SPRING_PROFILES_ACTIVE: 'e2e',
-        PORT: String(PORTS.backend),
+        PORT: String(port),
         MONGODB_URI: `${mongoUri.replace(/\/$/, '')}/pt_test_e2e`,
         JWT_SECRET: SECRETS.jwt,
         PAYMENT_EVENTS_HMAC_SECRET: SECRETS.hmac,
@@ -144,14 +149,25 @@ export async function startBackend({ mongoUri, extraEnv = {}, logName = 'backend
     proc.stderr.pipe(log);
     let exited = false;
     proc.on('exit', () => { exited = true; });
-    await waitUntil(async () => {
+    // Falha na hora se o processo encerrar (ex.: configuração recusada no startup), em vez de esperar o tempo todo.
+    const deadline = Date.now() + 120_000;
+    for (;;) {
         if (exited) throw new Error(`backend encerrou; ver ${logPath}`);
-        const res = await fetch(`http://127.0.0.1:${PORTS.backend}/api/v1/payments/availability`);
-        return res.status === 200;
-    }, 120_000, 'backend pronto');
+        if (Date.now() > deadline) {
+            proc.kill('SIGKILL');
+            throw new Error(`tempo esgotado: backend pronto; ver ${logPath}`);
+        }
+        try {
+            const res = await fetch(`http://127.0.0.1:${port}/api/v1/payments/availability`);
+            if (res.status === 200) break;
+        } catch { /* ainda subindo */ }
+        await new Promise((r) => setTimeout(r, 500));
+    }
     return {
         proc,
         logPath,
+        base: `http://127.0.0.1:${port}`,
+        wsUrl: `ws://127.0.0.1:${port}/ws`,
         readLog: () => readFileSync(logPath, 'utf8'),
         stop: () => new Promise((resolve) => {
             if (exited) return resolve();
@@ -161,7 +177,28 @@ export async function startBackend({ mongoUri, extraEnv = {}, logName = 'backend
     };
 }
 
+function removeContainers() {
+    for (const name of containers.splice(0)) {
+        try { docker(['rm', '-f', name]); } catch { /* já removido */ }
+    }
+}
+
 export async function startStack() {
+    findJar(); // falha ANTES de subir qualquer contêiner se o backend não foi empacotado
+    const started = { mongo: null, openpix: null, meta: null };
+    try {
+        return await startStackUnsafe(started);
+    } catch (err) {
+        // Preparo falhou no meio: não deixa contêineres, servidores nem conexões abertas (o processo ficaria preso).
+        await started.openpix?.stop().catch(() => {});
+        await started.meta?.stop().catch(() => {});
+        await started.mongo?.close().catch(() => {});
+        removeContainers();
+        throw err;
+    }
+}
+
+async function startStackUnsafe(started) {
     const infra = await startInfra();
 
     process.env.AWS_REGION = 'us-east-1';
@@ -188,12 +225,15 @@ export async function startStack() {
     await sqs.send(new PurgeQueueCommand({ QueueUrl: dlqUrl })).catch(() => {});
 
     const mongo = await new MongoClient(infra.mongoUri).connect();
+    started.mongo = mongo;
     const db = mongo.db('pt_test_e2e');
     await db.dropDatabase();
     await seedCatalog(db);
 
     const openpix = await new FakeOpenPix({ appId: SECRETS.openpixAppId }).start(PORTS.openpix);
+    started.openpix = openpix;
     const meta = await new FakeMeta({ phoneNumberId: META_PHONE_ID, accessToken: SECRETS.metaToken }).start(PORTS.meta);
+    started.meta = meta;
     const backend = await startBackend({ mongoUri: infra.mongoUri });
     const staticServer = await startStaticServer(PORTS.frontend);
 
@@ -205,9 +245,7 @@ export async function startStack() {
             await meta.stop();
             await new Promise((r) => staticServer.close(r));
             await mongo.close();
-            for (const name of containers.splice(0)) {
-                try { docker(['rm', '-f', name]); } catch { /* já removido */ }
-            }
+            removeContainers();
         },
     };
 }
