@@ -143,7 +143,9 @@ export function registerBrowser(ctx) {
             try {
                 await fillCustomerOrder(page, name);
                 const before = page.url();
-                await Promise.all([page.click('#notes-submit'), page.click('#notes-submit').catch(() => {})]); // duplo toque
+                // Duplo toque. O segundo toque pode chegar depois de o app já ter bloqueado o botão; aí ele não tem como
+                // clicar, e sem um limite curto esperaria os 30 s padrão do Playwright antes de desistir.
+                await Promise.all([page.click('#notes-submit'), page.click('#notes-submit', { timeout: 2_000 }).catch(() => {})]);
                 await page.waitForSelector('.pix__code', { timeout: 20_000 });
                 const copyPaste = (await page.textContent('.pix__code')).trim();
                 assert.ok(copyPaste.startsWith('000201'), 'PIX Copia e Cola exibido');
