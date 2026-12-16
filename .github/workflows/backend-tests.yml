@@ -283,7 +283,7 @@ jobs:
 
       # Links e imagens relativos, âncoras do sumário, segredos e dados pessoais na documentação principal.
       - name: Documentação (README e regras de negócio)
-        run: node scripts/docs/verificar-readme.mjs README.md docs/business-rules/REGRAS-DE-PAGAMENTO.md docs/operations/RELEASE-CANDIDATE.md e2e/README.md
+        run: node scripts/docs/verificar-readme.mjs README.md docs/business-rules/REGRAS-DE-PAGAMENTO.md docs/operations/RELEASE-CANDIDATE.md docs/operations/RELEASE-NOTES-1.2.0-rc.1.md docs/operations/PARECER-HOMOLOGACAO-GO-LIVE.md docs/assets/readme/video/pedacinhos-de-maria-roteiro-narracao.md e2e/README.md
 
       - name: Webhook Lambda (testes, lint e build)
         working-directory: webhook-lambda

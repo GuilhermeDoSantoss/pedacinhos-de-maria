@@ -133,9 +133,15 @@ O pagamento tem duas modalidades com regras diferentes de propósito:
 
 *Prévia em velocidade 2×: do pedido no balcão até o aviso de pronto.*
 
-[![Vídeo completo de demonstração do Pedacinhos de Maria (3 minutos)](docs/assets/readme/video/capa.png)](docs/assets/readme/video/pedacinhos-de-maria-demo.mp4?raw=true)
+Escolha a versão do vídeo completo (MP4, 1920×1080, 3 min). Clique na capa para abrir:
 
-**[Baixar o vídeo completo (MP4, 1920×1080, 3 min, 6,9 MB)](docs/assets/readme/video/pedacinhos-de-maria-demo.mp4?raw=true)**
+| Com legendas de narração | Sem legendas |
+|:---:|:---:|
+| [![Vídeo de demonstração com legendas de narração sincronizadas (3 minutos)](docs/assets/readme/video/capa-com-legendas.png)](docs/assets/readme/video/pedacinhos-de-maria-com-legendas.mp4?raw=true) | [![Vídeo de demonstração sem legendas de narração (3 minutos)](docs/assets/readme/video/capa-sem-legendas.png)](docs/assets/readme/video/pedacinhos-de-maria-sem-legendas.mp4?raw=true) |
+| **[Baixar com legendas (7,8 MB)](docs/assets/readme/video/pedacinhos-de-maria-com-legendas.mp4?raw=true)** | **[Baixar sem legendas (6,9 MB)](docs/assets/readme/video/pedacinhos-de-maria-sem-legendas.mp4?raw=true)** |
+| A narração aparece como legenda, sincronizada com cada cena. | Mantém só os títulos curtos de cena, para narrar com a própria voz. |
+
+[Roteiro de narração com tempos](docs/assets/readme/video/pedacinhos-de-maria-roteiro-narracao.md) · [Legendas em SRT](docs/assets/readme/video/pedacinhos-de-maria-legendas.srt)
 
 </div>
 
@@ -148,7 +154,9 @@ O vídeo mostra o sistema funcionando de ponta a ponta, com o celular do cliente
 5. Cozinha inicia o preparo, marca como pronto e aciona o aviso por WhatsApp; o status muda no celular do cliente.
 6. Pedido **ONLINE com PIX Copia e Cola**: o pedido não aparece na cozinha até a confirmação; depois do evento de pagamento, chega ao quadro como "Pago online · PIX".
 
-> **Como foi gravado.** Interface real, gravada com Playwright e Chromium sobre o sistema rodando localmente: backend Spring Boot, MongoDB, fila SQS local (ElasticMQ), as duas Lambdas e o WebSocket reais. A **OpenPix e a API da Meta são simuladas**, então nenhum pagamento ou mensagem real acontece, e os dados são fictícios. O roteiro de gravação está em [`scripts/docs/demo/`](scripts/docs/demo/) e pode ser repetido.
+> **Como foi gravado.** Interface real, gravada com Playwright e Chromium sobre o sistema rodando localmente: backend Spring Boot, MongoDB, fila SQS local (ElasticMQ), as duas Lambdas e o WebSocket reais. A **OpenPix e a API da Meta são simuladas**, então nenhum pagamento ou mensagem real acontece, e os dados são fictícios. O roteiro de gravação está em [`scripts/docs/demo/`](scripts/docs/demo/) e pode ser repetido; as legendas são geradas e validadas por [`legendar-video.py`](scripts/docs/demo/legendar-video.py) (no máximo 2 linhas, leitura confortável, sem cobrir a interface).
+
+> O GitHub não reproduz MP4 dentro do README: a capa abre o arquivo para assistir no navegador ou baixar.
 
 ---
 
@@ -715,7 +723,7 @@ Decisões registradas em [`docs/adr/`](docs/adr/): reserva antes da chamada ao p
 
 ## Testes automatizados
 
-Resultado do CI na `master`, commit [`55c91ca`](https://github.com/GuilhermeDoSantoss/pedacinhos-de-maria/commit/55c91ca), em 14/12/2026 ([execução](https://github.com/GuilhermeDoSantoss/pedacinhos-de-maria/actions/runs/49189580977)): **2.410 testes aprovados, nenhuma falha**.
+Resultado do CI na `master`, commit [`b7d9a1d`](https://github.com/GuilhermeDoSantoss/pedacinhos-de-maria/commit/b7d9a1d), em 14/12/2026 ([execução](https://github.com/GuilhermeDoSantoss/pedacinhos-de-maria/actions/runs/49202290727)): **2.410 testes aprovados, nenhuma falha**.
 
 | Suíte | Testes | O que é real | O que é simulado |
 |---|---:|---|---|
@@ -1008,9 +1016,12 @@ Mais detalhes nos ADRs em [`docs/adr/`](docs/adr/) e nos contratos entre compone
 
 Versão do código: **`1.2.0-rc.1`** (release candidate, ver [`docs/operations/RELEASE-CANDIDATE.md`](docs/operations/RELEASE-CANDIDATE.md)).
 
+- Notas de versão: [`docs/operations/RELEASE-NOTES-1.2.0-rc.1.md`](docs/operations/RELEASE-NOTES-1.2.0-rc.1.md).
+- Homologação dos 18 cenários e parecer de go-live (hoje **NO-GO para o PIX online**, operação de balcão mantida): [`docs/operations/PARECER-HOMOLOGACAO-GO-LIVE.md`](docs/operations/PARECER-HOMOLOGACAO-GO-LIVE.md).
+
 ### Implementado e testado
 
-Presente no código e aprovado no CI de 14/12/2026 (commit `55c91ca`):
+Presente no código e aprovado no CI de 14/12/2026 (commit [`b7d9a1d`](https://github.com/GuilhermeDoSantoss/pedacinhos-de-maria/commit/b7d9a1d), [execução](https://github.com/GuilhermeDoSantoss/pedacinhos-de-maria/actions/runs/49202290727)):
 
 - Cardápio, assistente de pedido, pedido no balcão nas quatro formas e acompanhamento em tempo real.
 - Quadro da cozinha com WebSocket, ressincronização, cronômetro, preparo e pronto.

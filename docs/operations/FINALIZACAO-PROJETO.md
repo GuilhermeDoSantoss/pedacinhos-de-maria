@@ -2,6 +2,10 @@
 
 Situação em 13/12/2026. Este documento substitui o roteiro de `homologacao-e-go-live.md`, que fica como histórico.
 
+> **Atualização de 16/12/2026.** As PRs #1 a #9 estão mescladas e a `master` (`b7d9a1d`) está verde. Nenhuma das
+> etapas abaixo foi executada ainda. A situação de cada um dos 18 cenários de homologação e o parecer de go-live
+> (NO-GO para o PIX online, balcão mantido) estão em [`PARECER-HOMOLOGACAO-GO-LIVE.md`](PARECER-HOMOLOGACAO-GO-LIVE.md).
+
 Tudo o que podia ser feito sem as contas reais já está no código, nas PRs #1, #2 e #3, com testes e CI. O que resta
 depende de acesso às contas da proprietária (Atlas, OpenPix, AWS, Render, Meta) e de aprovação explícita. **Nenhum
 passo abaixo foi executado.**

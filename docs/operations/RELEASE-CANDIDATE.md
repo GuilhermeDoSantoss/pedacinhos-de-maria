@@ -8,7 +8,8 @@ verificar a produção e como promover a versão.
 (`docs/operations/FINALIZACAO-PROJETO.md`, etapas 1 a 7). A ativação do PIX em produção e o primeiro pagamento real
 dependem de aprovação explícita do responsável.
 
-Atualizado em 14/12/2026, com a `master` em `55c91ca`.
+Atualizado em 16/12/2026, com a `master` em `b7d9a1d`. Notas de versão: [`RELEASE-NOTES-1.2.0-rc.1.md`](RELEASE-NOTES-1.2.0-rc.1.md).
+Parecer de homologação e go-live: [`PARECER-HOMOLOGACAO-GO-LIVE.md`](PARECER-HOMOLOGACAO-GO-LIVE.md).
 
 ## 1. Conteúdo
 
@@ -21,14 +22,16 @@ Atualizado em 14/12/2026, com a `master` em `55c91ca`.
 | PR #5 | Favicon (rosa) nos quatro frontends |
 | PR #6 | Regras de negócio de pagamento comprovadas por teste, acessibilidade, robustez do WebSocket, este release candidate |
 | PR #7 | Spring Boot 3.3.13 → 3.5.16 |
-| PR de documentação | README em português, capturas de tela, vídeo de demonstração, verificação automática do README |
+| PR #8 | README em português, capturas de tela, vídeo de demonstração, verificação automática do README |
+| PR #9 | CI: novas tentativas quando o Maven Central responde 429 |
+| PR de vídeo e release | Vídeo com legendas de narração, SRT, roteiro, notas de versão e parecer de go-live |
 
-Versão no `pom.xml`: `1.2.0-rc.1`. As PRs #1 a #7 estão mescladas na `master`.
+Versão no `pom.xml`: `1.2.0-rc.1`. As PRs #1 a #9 estão mescladas na `master`.
 
 ## 2. O que está comprovado
 
-Fonte de verdade: o CI da `master` no commit `55c91ca`, em 14/12/2026
-([execução 49189580977](https://github.com/GuilhermeDoSantoss/pedacinhos-de-maria/actions/runs/49189580977)), cinco
+Fonte de verdade: o CI da `master` no commit `b7d9a1d`, em 14/12/2026
+([execução 49202290727](https://github.com/GuilhermeDoSantoss/pedacinhos-de-maria/actions/runs/49202290727)), cinco
 jobs verdes, **2.410 testes aprovados e nenhuma falha**.
 
 | Camada | Testes | O que é real | O que é simulado |
@@ -91,7 +94,7 @@ ser registradas.
 
 ## 6. Checklist do código
 
-- [x] PRs #1 a #7 mescladas na `master`, com CI verde em `55c91ca`.
+- [x] PRs #1 a #9 mescladas na `master`, com CI verde em `b7d9a1d`.
 - [x] Online aceita somente PIX Copia e Cola, sem redirecionamento.
 - [x] Balcão aceita dinheiro, PIX, crédito e débito e vai direto para a cozinha, sem marcar como pago.
 - [x] Pedido online só chega à cozinha depois da confirmação financeira validada, uma única vez.
@@ -148,7 +151,7 @@ Ordem obrigatória (detalhes, variáveis, validação e rollback de cada etapa e
 | Evidência | Responsável | Resultado |
 |---|---|---|
 | Commit publicado no backend de produção (Render, aba Events) | Proprietário | Confirmado verbalmente; registrar o hash |
-| `/actuator/health` de produção | Proprietário | Pendente |
+| `/actuator/health` de produção | Proprietário | Pendente. Indício: keep-alive do GitHub Actions com 4/4 respostas em 15/12/2026 ([execução 49551326887](https://github.com/GuilhermeDoSantoss/pedacinhos-de-maria/actions/runs/49551326887)) |
 | `prod-smoke.json` do `verificar.mjs` | Proprietário | Pendente |
 | Captura do console do navegador sem erros nos quatro sites | Proprietário | Pendente |
 | Pedido de balcão de teste na cozinha de produção | Proprietário, com aprovação operacional | Pendente |
@@ -191,12 +194,12 @@ Resumo das etapas 10 e 11 de `FINALIZACAO-PROJETO.md`:
 
 | Versão | Data | Commit | Estado |
 |---|---|---|---|
-| `1.2.0-rc.1` | 14/12/2026 | `55c91ca` | Release candidate: código completo, CI verde, homologação externa pendente |
+| `1.2.0-rc.1` | 14/12/2026 | `b7d9a1d` | Release candidate: código completo, CI verde, homologação externa pendente |
 | `1.2.0` | — | — | Depois da homologação real e do primeiro pagamento real bem-sucedido (etapa 12) |
 
 ## 14. Como promover para a versão final
 
-1. Opcional antes da homologação: marcar o candidato com `git tag v1.2.0-rc.1 55c91ca`. É uma marca de candidato,
+1. Opcional antes da homologação: marcar o candidato com `git tag v1.2.0-rc.1 b7d9a1d`. É uma marca de candidato,
    não de go-live.
 2. Executar as etapas 1 a 11 de `docs/operations/FINALIZACAO-PROJETO.md`.
 3. Só então: trocar a versão do `pom.xml` para `1.2.0` via PR e criar a tag `v1.2.0` (etapa 12).

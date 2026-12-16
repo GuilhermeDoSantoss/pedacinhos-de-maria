@@ -2,6 +2,11 @@
 
 Situação em 13/12/2026, branch `integration/c2-clean`. Abertura prevista do restaurante: 15/12/2026.
 
+> **Atualização de 16/12/2026.** As PRs #1 a #9 foram mescladas na `master` (`b7d9a1d`, CI verde com 2.410 testes).
+> A produção opera com pedidos de balcão e o PIX online desligado. O estado atual da versão está em
+> [`docs/operations/RELEASE-NOTES-1.2.0-rc.1.md`](docs/operations/RELEASE-NOTES-1.2.0-rc.1.md) e o parecer de go-live em
+> [`docs/operations/PARECER-HOMOLOGACAO-GO-LIVE.md`](docs/operations/PARECER-HOMOLOGACAO-GO-LIVE.md). As seções abaixo ficam como registro de 13/12.
+
 Este documento substitui o roadmap de 12/12/2026. Ele separa o que está pronto no código do que só pode ser
 concluído fora dele (provedores, nuvem e publicação). Nenhum item das seções C e D foi executado: dependem de
 credenciais e de autorização da proprietária.
