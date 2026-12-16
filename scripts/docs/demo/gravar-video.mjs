@@ -7,7 +7,8 @@
  * acrescenta moldura, legendas e um cursor visível. Os quadros vêm do screencast do Chromium (CDP) e o ffmpeg monta o
  * MP4. A OpenPix e a Meta são SIMULADAS; nenhum pagamento ou mensagem real acontece. Dados fictícios.
  *
- * Saída: docs/assets/readme/video/pedacinhos-de-maria-demo.mp4 e docs/assets/readme/video/capa.png.
+ * Saída: docs/assets/readme/video/pedacinhos-de-maria-sem-legendas.mp4 (versão sem legendas de narração).
+ * A versão com legendas sincronizadas é gerada depois, a partir deste arquivo, por legendar-video.py.
  */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -270,7 +271,7 @@ for (let i = 0; i < frames.length; i += 1) {
 }
 lines.push(`file '${frames.at(-1).file}'`);
 writeFileSync(`${FRAMES}/lista.txt`, lines.join('\n'));
-const mp4 = `${OUT}pedacinhos-de-maria-demo.mp4`;
+const mp4 = `${OUT}pedacinhos-de-maria-sem-legendas.mp4`;
 execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', `${FRAMES}/lista.txt`,
     '-vf', 'fps=30,format=yuv420p', '-c:v', 'libx264', '-preset', 'slow', '-crf', '24', '-movflags', '+faststart', mp4]);
 console.log(`vídeo: ${mp4} (${frames.length} quadros capturados)`);
