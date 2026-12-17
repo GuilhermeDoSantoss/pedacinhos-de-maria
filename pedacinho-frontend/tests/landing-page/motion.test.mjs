@@ -144,6 +144,32 @@ test('ao sair da página: observers desligados e ouvintes removidos', async () =
     assert.equal(page.env.media.listeners.length, 0);
 });
 
+// Bug de produção (17/12/2026): ao sair para o Customer App e voltar pelo botão Voltar, o navegador restaura a
+// Landing do cache de voltar/avançar (bfcache). O pagehide desligava os observers mesmo nesse caso, e tudo o que
+// ainda não tinha entrado ficava com opacity 0 para sempre: a página aparecia vazia até um F5.
+test('voltar pelo bfcache: observers continuam ativos e o que ainda não entrou aparece ao rolar', async () => {
+    const page = await loadLanding();
+    const [reveal] = page.env.ios;
+    reveal.enter(...page.heroParts, page.cta);
+
+    page.env.win.dispatch('pagehide', { persisted: true });
+    page.env.win.dispatch('pageshow', { persisted: true });
+    assert.ok(page.env.ios.every((io) => !io.disconnected), 'a página guardada no bfcache volta com os observers');
+    assert.equal(page.env.html.classList.contains('motion-ready'), true, 'as entradas continuam funcionando');
+
+    reveal.enter(...page.all.filter(hidden));
+    assert.equal(page.all.some(hidden), false, 'o conteúdo abaixo da dobra aparece ao rolar depois de voltar');
+});
+
+test('restaurada sem observers ativos: nada continua escondido', async () => {
+    const page = await loadLanding();
+    page.env.win.dispatch('pagehide'); // saída comum: limpa tudo
+    assert.ok(page.env.ios.every((io) => io.disconnected));
+    page.env.win.dispatch('pageshow', { persisted: true }); // e ainda assim a página volta (navegador que a guarde)
+    assert.equal(page.env.html.classList.contains('motion-ready'), false);
+    assert.equal(page.all.some(hidden), false);
+});
+
 test('CSS e HTML: estados escondidos só sob .motion-ready, redução de movimento respeitada, links do K2 intactos', async () => {
     const css = await readFile(new URL('../../landing-page/css/style.css', import.meta.url), 'utf-8');
     const html = await readFile(new URL('../../landing-page/index.html', import.meta.url), 'utf-8');
@@ -158,7 +184,7 @@ test('CSS e HTML: estados escondidos só sob .motion-ready, redução de movimen
     const refs = [...html.matchAll(/(?:href|src)="((?:css|js)\/[^"]+)"/g)].map((m) => m[1]);
     const versions = new Set(refs.map((ref) => (ref.match(/\?v=(\d{8})$/) ?? [])[1]));
     assert.ok(refs.length >= 4 && versions.size === 1 && !versions.has(undefined), `versões: ${refs.join(' ')}`);
-    // A meta CSP lista hosts permitidos (as fontes que o CSS já importa), não carrega recurso: fica fora desta checagem.
+    // A meta CSP lista hosts permitidos (as fontes que js/fonts.js carrega), não carrega recurso: fica fora desta checagem.
     const withoutCsp = html.replace(/<meta\s+http-equiv="Content-Security-Policy"[^>]*>/i, '');
     assert.doesNotMatch(withoutCsp, /https?:\/\/(?!www\.w3\.org)/, 'nenhum recurso externo novo no HTML');
     const motion = await readFile(new URL('../../landing-page/js/motion.js', import.meta.url), 'utf-8');
