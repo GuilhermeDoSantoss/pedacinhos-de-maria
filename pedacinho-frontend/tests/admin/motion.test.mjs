@@ -129,6 +129,22 @@ test('sem MutationObserver o módulo não quebra; ao sair da página tudo é des
     assert.equal(page.env.doc.count('pointerdown') + page.env.doc.count('animationend'), 0);
 });
 
+// Guardada no cache de voltar/avançar (bfcache), a página volta inteira no botão Voltar: o módulo continua ativo.
+test('voltar pelo bfcache: observers e ouvintes continuam; página descartada: tudo desligado', () => {
+    const page = open();
+    page.env.win.dispatch('pagehide', { persisted: true });
+    page.env.win.dispatch('pageshow', { persisted: true });
+    assert.ok(page.env.mos.every((mo) => !mo.disconnected));
+    assert.ok(page.env.doc.count('pointerdown') > 0);
+    page.render([page.card('a@b.c', 'pending')]);
+    assert.ok(page.list.children[0].classList.contains('is-entering'), 'o cartão novo ainda entra animado');
+
+    const leaving = open();
+    leaving.env.win.dispatch('pagehide', { persisted: false });
+    assert.ok(leaving.env.mos.every((mo) => mo.disconnected));
+    assert.equal(leaving.env.doc.count('pointerdown') + leaving.env.doc.count('animationend'), 0);
+});
+
 test('estático: módulo isolado de sessão, rede e aprovações; CSS com redução de movimento e sem laços', async () => {
     const read = (path) => readFile(new URL(`../../admin/${path}`, import.meta.url), 'utf-8');
     const source = await read('js/motion.js');

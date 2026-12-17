@@ -160,7 +160,10 @@ export function initMotion(doc = document, win = window) {
         observers.splice(0).forEach((observer) => observer.disconnect());
         cleanups.splice(0).forEach((cleanup) => cleanup());
     };
-    win.addEventListener('pagehide', stop, { once: true });
+    // Indo para o cache de voltar/avançar (bfcache, persisted = true), a página volta INTEIRA no botão Voltar, com o
+    // mesmo DOM: desligar tudo aqui deixava a página restaurada sem observers (na cozinha, sem os contadores das
+    // colunas). Só se limpa quando a página é descartada de verdade.
+    win.addEventListener('pagehide', (event) => { if (!(event && event.persisted)) stop(); });
     return stop;
 }
 

@@ -192,6 +192,23 @@ test('ao sair da página: observers, ouvintes e timer encerrados; nada mais reag
     assert.equal(card.classList.length, 1);
 });
 
+// Guardada no cache de voltar/avançar (bfcache), a página volta inteira no botão Voltar: o módulo continua ativo.
+test('voltar pelo bfcache: observers continuam; página descartada: tudo desligado', async () => {
+    const page = open();
+    const before = page.live.size;
+    assert.ok(before > 0);
+    page.window.dispatchEvent(new page.window.PageTransitionEvent('pagehide', { persisted: true }));
+    page.window.dispatchEvent(new page.window.PageTransitionEvent('pageshow', { persisted: true }));
+    assert.equal(page.live.size, before, 'nenhum observer desligado');
+    const card = page.add(page.$('#menu-list'), 'article', 'meal-card', 'Feijoada');
+    await tick();
+    assert.ok(card.classList.contains('is-entering'), 'o card novo ainda entra animado depois de voltar');
+
+    const leaving = open();
+    leaving.window.dispatchEvent(new leaving.window.PageTransitionEvent('pagehide', { persisted: false }));
+    assert.equal(leaving.live.size, 0);
+});
+
 test('estático: módulo isolado do pedido e do pagamento; CSS não esconde conteúdo à espera de JavaScript', async () => {
     const source = await readFile(new URL('../js/ui/motion.js', import.meta.url), 'utf-8');
     assert.doesNotMatch(source, /^import /m, 'não importa nenhum módulo do pedido');

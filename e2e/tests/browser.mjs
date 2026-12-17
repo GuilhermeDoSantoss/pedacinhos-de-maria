@@ -492,6 +492,50 @@ export function registerBrowser(ctx) {
             }
         });
 
+        // O mesmo @import de fontes bloqueava a primeira pintura do Customer App, da Kitchen e do Admin.
+        it('Customer App, Kitchen e Admin aparecem com o Google Fonts travado (nada bloqueia a pintura)', async () => {
+            const heading = { 'customer-app': '.app-header__title', 'kitchen-dashboard': '.auth-card__title', admin: '#login-gate .auth-card__title' };
+            for (const [app, selector] of Object.entries(heading)) {
+                for (const [device, viewport] of [['celular', VIEWPORTS.celular], ['desktop', VIEWPORTS.desktop]]) {
+                    const context = await browser.newContext({ viewport, locale: 'pt-BR' });
+                    const page = await context.newPage();
+                    const issues = watch(page);
+                    await context.route(/fonts\.(googleapis|gstatic)\.com/, () => new Promise(() => {}));
+                    try {
+                        await page.goto(`${FRONT}/${app}/index.html`, { waitUntil: 'commit' });
+                        // sem pintura, o requestAnimationFrame não roda e esta espera estoura o tempo
+                        await page.waitForFunction((sel) => performance.getEntriesByName('first-contentful-paint').length > 0
+                            && document.querySelector(sel)?.getClientRects().length > 0, selector, { timeout: 3000 });
+                        assert.deepEqual(issues.csp, []);
+                        assert.deepEqual(issues.errors, []);
+                        assert.deepEqual(issues.failedAssets, []);
+                    } catch (err) {
+                        await shot(page, `fontes-travadas-${app}-${device}`);
+                        throw err;
+                    } finally {
+                        await context.close();
+                    }
+                }
+            }
+        });
+
+        it('cozinha: voltar pelo cache de voltar/avançar mantém os contadores das colunas', async () => {
+            const context = await browser.newContext({ viewport: VIEWPORTS.desktop, locale: 'pt-BR' });
+            const page = await context.newPage();
+            try {
+                await page.goto(`${FRONT}/kitchen-dashboard/index.html`, { waitUntil: 'load' });
+                await page.waitForFunction(() => document.querySelectorAll('.column__count').length === 4);
+                // eventos que o navegador dispara ao guardar a página (pagehide persisted) e restaurá-la (pageshow persisted)
+                await page.evaluate(() => {
+                    dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+                    dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+                });
+                assert.equal(await page.locator('.column__count').count(), 4, 'contadores continuam depois de voltar');
+            } finally {
+                await context.close();
+            }
+        });
+
         it('imagens do cardápio carregam no Customer App (catálogo real do E2E)', async () => {
             const context = await browser.newContext({ viewport: VIEWPORTS.celular });
             const page = await context.newPage();
