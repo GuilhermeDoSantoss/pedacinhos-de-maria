@@ -165,8 +165,20 @@
         // Falha de apresentação nunca pode esconder conteúdo.
         try { stopMotion(); } catch { /* nada a fazer */ }
     }
-    win.addEventListener('pagehide', () => {
+    // Saindo para o cache de voltar/avançar (bfcache, persisted = true), a página volta INTEIRA no botão Voltar,
+    // com o mesmo DOM e os mesmos observers: não há o que limpar. Antes, os observers eram desligados aqui em
+    // qualquer saída, e tudo o que ainda não tinha entrado (opacity 0 sob .motion-ready) ficava invisível para
+    // sempre ao voltar: a Landing aparecia vazia até um F5.
+    win.addEventListener('pagehide', (event) => {
+        if (event && event.persisted) return;
         observers.splice(0).forEach((observer) => observer.disconnect());
         cleanups.splice(0).forEach((cleanup) => cleanup());
-    }, { once: true });
+    });
+    // Proteção adicional: se a página for restaurada sem observers ativos (navegador que os descarte), nada pode
+    // continuar escondido à espera de uma entrada que não vai acontecer.
+    win.addEventListener('pageshow', (event) => {
+        if (event && event.persisted && observers.length === 0) {
+            try { stopMotion(); } catch { /* nada a fazer */ }
+        }
+    });
 }(window, document));

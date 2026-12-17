@@ -432,6 +432,66 @@ export function registerBrowser(ctx) {
             });
         }
 
+        // Bug de produção (17/12/2026): às vezes a Landing não aparecia até um F5. Duas causas, uma por teste.
+        it('landing: aparece na primeira visita mesmo com o Google Fonts travado (nada bloqueia a pintura)', async () => {
+            for (const [device, viewport] of [['celular', VIEWPORTS.celular], ['desktop', VIEWPORTS.desktop]]) {
+                const context = await browser.newContext({ viewport, locale: 'pt-BR' });
+                const page = await context.newPage();
+                const issues = watch(page);
+                // fonts.googleapis.com nunca responde: antes, o @import do CSS deixava a página em branco até ele responder
+                await context.route(/fonts\.(googleapis|gstatic)\.com/, () => new Promise(() => {}));
+                try {
+                    await page.goto(`${FRONT}/landing-page/index.html`, { waitUntil: 'commit' });
+                    // sem pintura, o requestAnimationFrame não roda e esta espera estoura o tempo
+                    await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length > 0, null, { timeout: 3000 });
+                    await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('.hero__title')).opacity) === 1, null, { timeout: 3000 });
+                    const links = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-link]')]
+                        .map((a) => [a.dataset.link, a.getAttribute('href')])));
+                    assert.deepEqual(Object.keys(links).sort(), ['admin', 'customer', 'kitchen']);
+                    assert.ok(Object.values(links).every((href) => /^http:\/\/localhost:\d+$/.test(href)), JSON.stringify(links));
+                    assert.deepEqual(issues.csp, []);
+                    assert.deepEqual(issues.errors, []);
+                } catch (err) {
+                    await shot(page, `landing-fontes-travadas-${device}`);
+                    throw err;
+                } finally {
+                    await context.close();
+                }
+            }
+        });
+
+        it('landing: voltar de outro site pelo cache de voltar/avançar não deixa conteúdo invisível', async () => {
+            for (const [device, viewport] of [['celular', VIEWPORTS.celular], ['desktop', VIEWPORTS.desktop]]) {
+                const context = await browser.newContext({ viewport, locale: 'pt-BR' });
+                const page = await context.newPage();
+                try {
+                    await page.goto(`${FRONT}/landing-page/index.html`, { waitUntil: 'load' });
+                    await page.waitForFunction(() => document.documentElement.classList.contains('motion-ready'));
+                    // O Chromium headless não usa o bfcache; os eventos são os mesmos que o navegador dispara ao guardar a
+                    // página (pagehide persisted) e ao restaurá-la no botão Voltar (pageshow persisted).
+                    await page.evaluate(() => {
+                        dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+                        dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+                    });
+                    // rola até cada elemento que ainda espera a entrada, como alguém lendo a página até o fim
+                    await page.evaluate(async () => {
+                        for (const el of [...document.querySelectorAll('[data-reveal]')]) {
+                            el.scrollIntoView({ block: 'center' });
+                            await new Promise((resolve) => setTimeout(resolve, 60));
+                        }
+                    });
+                    await waitFor(async () => (await page.evaluate(() => [...document.querySelectorAll('[data-reveal]')]
+                        .filter((el) => Number(getComputedStyle(el).opacity) < 1).length)) === 0,
+                    { timeoutMs: 5000, label: `conteúdo visível depois de voltar (${device})` });
+                } catch (err) {
+                    await shot(page, `landing-bfcache-${device}`);
+                    throw err;
+                } finally {
+                    await context.close();
+                }
+            }
+        });
+
         it('imagens do cardápio carregam no Customer App (catálogo real do E2E)', async () => {
             const context = await browser.newContext({ viewport: VIEWPORTS.celular });
             const page = await context.newPage();
