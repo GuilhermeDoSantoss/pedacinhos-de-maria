@@ -181,6 +181,25 @@ test('sem MutationObserver o módulo não quebra; ao sair da página tudo é des
     assert.equal(page.count('column-waiting'), null, 'contadores removidos');
 });
 
+// Bug encontrado em 17/12/2026: guardada no cache de voltar/avançar (bfcache), a página volta INTEIRA no botão
+// Voltar. O pagehide desligava o módulo mesmo assim e removia os contadores das colunas: ao voltar, a cozinha
+// ficava sem contadores e eles não acompanhavam mais o quadro.
+test('voltar pelo bfcache: contadores continuam no título e acompanhando o quadro', () => {
+    const page = open();
+    page.mutate([{ column: 'column-waiting', add: [page.ticket('PM-A')] }]);
+    page.env.win.dispatch('pagehide', { persisted: true });
+    page.env.win.dispatch('pageshow', { persisted: true });
+    assert.ok(page.env.mos.every((mo) => !mo.disconnected), 'observers continuam ativos');
+    assert.equal(page.count('column-waiting').textContent, '1');
+    page.mutate([{ column: 'column-waiting', add: [page.ticket('PM-B')] }]);
+    assert.equal(page.count('column-waiting').textContent, '2', 'o contador acompanha o quadro depois de voltar');
+
+    const leaving = open();
+    leaving.env.win.dispatch('pagehide', { persisted: false }); // página descartada: aí sim limpa tudo
+    assert.ok(leaving.env.mos.every((mo) => mo.disconnected));
+    assert.equal(leaving.count('column-waiting'), null);
+});
+
 test('estático: módulo isolado de pedidos, sessão e rede; CSS sem laços no quadro e com redução de movimento', async () => {
     const read = (path) => readFile(new URL(`../../kitchen-dashboard/${path}`, import.meta.url), 'utf-8');
     const source = await read('js/ui/motion.js');

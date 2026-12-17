@@ -1,4 +1,5 @@
-@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap');
+/* As fontes (Fraunces e Inter) são carregadas por js/fonts.js, sem bloquear a primeira pintura. Não volte a usar
+   @import aqui: ele trava a renderização da página inteira até o Google Fonts responder. */
 
 :root {
     /* Identidade da marca: vermelho suave + branco suave, com a flor
